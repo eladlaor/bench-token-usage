@@ -1,0 +1,529 @@
+diff --git a/src/repo.mjs b/src/repo.mjs
+index 6aa0ebc..f282950 100644
+--- a/src/repo.mjs
++++ b/src/repo.mjs
+@@ -1,4 +1,521 @@
+-// Implement the repository described in SPEC.md.
+-export async function createRepo(conn) {
+-  throw new Error("not implemented");
++// MongoDB repository for the storefront (see SPEC.md).
++//
++// Data model
++//   customers { _id: ObjectId, email (lower-cased, unique), name, createdAt }
++//   products  { _id: ObjectId, sku (unique), name, priceCents, stock, tags[] }
++//   orders    { _id: ObjectId, customerId: ObjectId, status, shippingAddress{},
++//               items: [{ productId: ObjectId, name, priceCents, qty }], totalCents, createdAt }
++//               (order lines are embedded: they are always read/written together with the order
++//                and snapshot product data, so there is no need for a separate collection)
++//   reviews   { _id: ObjectId, productId: ObjectId, customerId: ObjectId, rating, body, createdAt }
++//               unique (productId, customerId)
++//
++// IDs are exposed as 24-char hex strings. Multi-document operations (placing an order,
++// cancelling an order) run inside multi-document transactions; stock is decremented with a
++// conditional update (`stock >= qty`) so it can never go negative even under concurrency.
++import { ObjectId, MongoServerError } from "mongodb";
++
++const STATUSES = ["placed", "paid", "shipped", "delivered", "cancelled"];
++const TRANSITIONS = {
++  placed: new Set(["paid", "cancelled"]),
++  paid: new Set(["shipped", "cancelled"]),
++  shipped: new Set(["delivered"]),
++  delivered: new Set(),
++  cancelled: new Set(),
++};
++
++const DUPLICATE_KEY = 11000;
++const DOCUMENT_VALIDATION_FAILURE = 121;
++const NAMESPACE_EXISTS = 48;
++
++function appError(code, message) {
++  const err = new Error(message ?? code);
++  err.code = code;
++  return err;
+ }
++
++function toObjectId(id) {
++  if (id instanceof ObjectId) return id;
++  if (typeof id === "string" && /^[0-9a-fA-F]{24}$/.test(id)) return new ObjectId(id);
++  return null;
++}
++
++function isNonNegInt(v) {
++  return Number.isSafeInteger(v) && v >= 0;
++}
++
++function isNonEmptyString(v) {
++  return typeof v === "string" && v.trim().length > 0;
++}
++
++/** Translate driver errors into the repo's error codes. */
++function mapDbError(err, duplicateMessage) {
++  if (err instanceof MongoServerError) {
++    if (err.code === DUPLICATE_KEY) return appError("DUPLICATE", duplicateMessage ?? "duplicate key");
++    if (err.code === DOCUMENT_VALIDATION_FAILURE) return appError("VALIDATION", "document failed validation");
++  }
++  return err;
++}
++
++// ---------- JSON schema validators (defence in depth; the repo validates first) ----------
++
++const SCHEMAS = {
++  customers: {
++    bsonType: "object",
++    required: ["email", "name", "createdAt"],
++    properties: {
++      email: { bsonType: "string", minLength: 3 },
++      name: { bsonType: "string" },
++      createdAt: { bsonType: "date" },
++    },
++  },
++  products: {
++    bsonType: "object",
++    required: ["sku", "name", "priceCents", "stock", "tags"],
++    properties: {
++      sku: { bsonType: "string", minLength: 1 },
++      name: { bsonType: "string" },
++      priceCents: { bsonType: ["int", "long", "double"], multipleOf: 1, minimum: 0 },
++      stock: { bsonType: ["int", "long", "double"], multipleOf: 1, minimum: 0 },
++      tags: { bsonType: "array", items: { bsonType: "string" } },
++    },
++  },
++  orders: {
++    bsonType: "object",
++    required: ["customerId", "status", "shippingAddress", "items", "totalCents", "createdAt"],
++    properties: {
++      customerId: { bsonType: "objectId" },
++      status: { enum: STATUSES },
++      shippingAddress: {
++        bsonType: "object",
++        required: ["line1", "city", "postalCode", "country"],
++        properties: {
++          line1: { bsonType: "string" },
++          city: { bsonType: "string" },
++          postalCode: { bsonType: "string" },
++          country: { bsonType: "string" },
++        },
++      },
++      items: {
++        bsonType: "array",
++        minItems: 1,
++        items: {
++          bsonType: "object",
++          required: ["productId", "name", "priceCents", "qty"],
++          properties: {
++            productId: { bsonType: "objectId" },
++            name: { bsonType: "string" },
++            priceCents: { bsonType: ["int", "long", "double"], multipleOf: 1, minimum: 0 },
++            qty: { bsonType: ["int", "long", "double"], multipleOf: 1, minimum: 1 },
++          },
++        },
++      },
++      totalCents: { bsonType: ["int", "long", "double"], multipleOf: 1, minimum: 0 },
++      createdAt: { bsonType: "date" },
++    },
++  },
++  reviews: {
++    bsonType: "object",
++    required: ["productId", "customerId", "rating", "body", "createdAt"],
++    properties: {
++      productId: { bsonType: "objectId" },
++      customerId: { bsonType: "objectId" },
++      rating: { bsonType: ["int", "long", "double"], multipleOf: 1, minimum: 1, maximum: 5 },
++      body: { bsonType: "string" },
++      createdAt: { bsonType: "date" },
++    },
++  },
++};
++
++const INDEXES = {
++  customers: [{ key: { email: 1 }, name: "uniq_email", unique: true }],
++  products: [
++    { key: { sku: 1 }, name: "uniq_sku", unique: true },
++    { key: { name: 1, _id: 1 }, name: "name_id" },
++    { key: { tags: 1, name: 1, _id: 1 }, name: "tags_name_id" },
++    { key: { priceCents: 1 }, name: "priceCents" },
++  ],
++  orders: [
++    { key: { customerId: 1, createdAt: -1, _id: -1 }, name: "customer_createdAt" },
++    { key: { customerId: 1, "items.productId": 1, status: 1 }, name: "customer_product_status" },
++    { key: { createdAt: 1, status: 1 }, name: "createdAt_status" },
++  ],
++  reviews: [
++    { key: { productId: 1, customerId: 1 }, name: "uniq_product_customer", unique: true },
++    { key: { productId: 1, createdAt: -1, _id: -1 }, name: "product_createdAt" },
++  ],
++};
++
++// ---------- mappers ----------
++
++const customerOut = (d) => d && { id: d._id.toHexString(), email: d.email, name: d.name, createdAt: d.createdAt };
++
++const productOut = (d) =>
++  d && {
++    id: d._id.toHexString(),
++    sku: d.sku,
++    name: d.name,
++    priceCents: d.priceCents,
++    stock: d.stock,
++    tags: d.tags ?? [],
++  };
++
++const orderOut = (d) =>
++  d && {
++    id: d._id.toHexString(),
++    customerId: d.customerId.toHexString(),
++    status: d.status,
++    shippingAddress: { ...d.shippingAddress },
++    items: d.items.map((it) => ({
++      productId: it.productId.toHexString(),
++      name: it.name,
++      priceCents: it.priceCents,
++      qty: it.qty,
++    })),
++    totalCents: d.totalCents,
++    createdAt: d.createdAt,
++  };
++
++const reviewOut = (d) =>
++  d && {
++    id: d._id.toHexString(),
++    productId: d.productId.toHexString(),
++    customerId: d.customerId.toHexString(),
++    rating: d.rating,
++    body: d.body,
++    createdAt: d.createdAt,
++  };
++
++// ---------- repository ----------
++
++export async function createRepo(conn) {
++  const { client, db } = conn;
++  const customers = db.collection("customers");
++  const products = db.collection("products");
++  const orders = db.collection("orders");
++  const reviews = db.collection("reviews");
++
++  const TXN_OPTS = {
++    readConcern: { level: "snapshot" },
++    writeConcern: { w: "majority" },
++    readPreference: "primary",
++  };
++
++  /** Run fn inside a transaction (with the driver's automatic retry on transient errors). */
++  async function inTransaction(fn) {
++    const session = client.startSession();
++    try {
++      return await session.withTransaction(() => fn(session), TXN_OPTS);
++    } finally {
++      await session.endSession();
++    }
++  }
++
++  async function init() {
++    const existing = new Set((await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name));
++    for (const [name, schema] of Object.entries(SCHEMAS)) {
++      const validator = { $jsonSchema: schema };
++      if (existing.has(name)) {
++        await db.command({ collMod: name, validator, validationLevel: "strict", validationAction: "error" });
++      } else {
++        try {
++          await db.createCollection(name, { validator, validationLevel: "strict", validationAction: "error" });
++        } catch (err) {
++          if (!(err instanceof MongoServerError && err.code === NAMESPACE_EXISTS)) throw err;
++          await db.command({ collMod: name, validator, validationLevel: "strict", validationAction: "error" });
++        }
++      }
++    }
++    for (const [name, specs] of Object.entries(INDEXES)) {
++      await db.collection(name).createIndexes(specs);
++    }
++  }
++
++  // ----- customers -----
++
++  async function createCustomer({ email, name } = {}) {
++    if (!isNonEmptyString(email) || !email.includes("@")) throw appError("VALIDATION", "invalid email");
++    if (typeof name !== "string") throw appError("VALIDATION", "invalid name");
++    const doc = { _id: new ObjectId(), email: email.trim().toLowerCase(), name, createdAt: new Date() };
++    try {
++      await customers.insertOne(doc);
++    } catch (err) {
++      throw mapDbError(err, "email already registered");
++    }
++    return customerOut(doc);
++  }
++
++  async function getCustomer(id) {
++    const _id = toObjectId(id);
++    if (!_id) return null;
++    return customerOut(await customers.findOne({ _id }));
++  }
++
++  // ----- products -----
++
++  async function createProduct({ sku, name, priceCents, stock, tags = [] } = {}) {
++    if (!isNonEmptyString(sku)) throw appError("VALIDATION", "invalid sku");
++    if (typeof name !== "string") throw appError("VALIDATION", "invalid name");
++    if (!isNonNegInt(priceCents)) throw appError("VALIDATION", "priceCents must be a non-negative integer");
++    if (!isNonNegInt(stock)) throw appError("VALIDATION", "stock must be a non-negative integer");
++    if (tags == null) tags = [];
++    if (!Array.isArray(tags) || !tags.every((t) => typeof t === "string")) {
++      throw appError("VALIDATION", "tags must be an array of strings");
++    }
++    const doc = { _id: new ObjectId(), sku, name, priceCents, stock, tags: [...tags] };
++    try {
++      await products.insertOne(doc);
++    } catch (err) {
++      throw mapDbError(err, "sku already exists");
++    }
++    return productOut(doc);
++  }
++
++  async function getProduct(id) {
++    const _id = toObjectId(id);
++    if (!_id) return null;
++    return productOut(await products.findOne({ _id }));
++  }
++
++  async function listProducts({ tag, minPriceCents, maxPriceCents, limit = 20, offset = 0 } = {}) {
++    if (!isNonNegInt(limit) || !isNonNegInt(offset)) throw appError("VALIDATION", "invalid paging");
++    const filter = {};
++    if (tag != null) filter.tags = tag;
++    if (minPriceCents != null || maxPriceCents != null) {
++      filter.priceCents = {};
++      if (minPriceCents != null) filter.priceCents.$gte = minPriceCents;
++      if (maxPriceCents != null) filter.priceCents.$lte = maxPriceCents;
++    }
++    const [docs, total] = await Promise.all([
++      limit === 0
++        ? Promise.resolve([])
++        : products.find(filter).sort({ name: 1, _id: 1 }).skip(offset).limit(limit).toArray(),
++      products.countDocuments(filter),
++    ]);
++    return { items: docs.map(productOut), total };
++  }
++
++  // ----- orders -----
++
++  function validateAddress(a) {
++    if (!a || typeof a !== "object") throw appError("VALIDATION", "shippingAddress is required");
++    for (const k of ["line1", "city", "postalCode", "country"]) {
++      if (typeof a[k] !== "string") throw appError("VALIDATION", `shippingAddress.${k} is required`);
++    }
++    return { line1: a.line1, city: a.city, postalCode: a.postalCode, country: a.country };
++  }
++
++  async function placeOrder({ customerId, items, shippingAddress } = {}) {
++    if (!Array.isArray(items) || items.length === 0) throw appError("VALIDATION", "order needs items");
++    for (const it of items) {
++      if (!it || !Number.isSafeInteger(it.qty) || it.qty < 1) throw appError("VALIDATION", "qty must be an integer >= 1");
++    }
++    const address = validateAddress(shippingAddress);
++
++    const custId = toObjectId(customerId);
++    if (!custId) throw appError("NOT_FOUND", "customer not found");
++    const lines = items.map((it) => {
++      const pid = toObjectId(it.productId);
++      if (!pid) throw appError("NOT_FOUND", `product ${it.productId} not found`);
++      return { productId: pid, qty: it.qty };
++    });
++
++    // Aggregate quantities per product so a product listed twice is checked against its total.
++    const qtyByProduct = new Map();
++    for (const l of lines) {
++      const k = l.productId.toHexString();
++      qtyByProduct.set(k, (qtyByProduct.get(k) ?? 0) + l.qty);
++    }
++
++    const order = await inTransaction(async (session) => {
++      const customer = await customers.findOne({ _id: custId }, { session, projection: { _id: 1 } });
++      if (!customer) throw appError("NOT_FOUND", "customer not found");
++
++      const snapshot = new Map();
++      for (const [hex, qty] of qtyByProduct) {
++        const _id = new ObjectId(hex);
++        const updated = await products.findOneAndUpdate(
++          { _id, stock: { $gte: qty } },
++          { $inc: { stock: -qty } },
++          { session, returnDocument: "after", projection: { name: 1, priceCents: 1 } },
++        );
++        if (!updated) {
++          const exists = await products.findOne({ _id }, { session, projection: { _id: 1 } });
++          throw exists
++            ? appError("OUT_OF_STOCK", `insufficient stock for product ${hex}`)
++            : appError("NOT_FOUND", `product ${hex} not found`);
++        }
++        snapshot.set(hex, updated);
++      }
++
++      const orderItems = lines.map((l) => {
++        const p = snapshot.get(l.productId.toHexString());
++        return { productId: l.productId, name: p.name, priceCents: p.priceCents, qty: l.qty };
++      });
++      const doc = {
++        _id: new ObjectId(),
++        customerId: custId,
++        status: "placed",
++        shippingAddress: address,
++        items: orderItems,
++        totalCents: orderItems.reduce((s, it) => s + it.priceCents * it.qty, 0),
++        createdAt: new Date(),
++      };
++      await orders.insertOne(doc, { session });
++      return doc;
++    });
++    return orderOut(order);
++  }
++
++  async function getOrder(id) {
++    const _id = toObjectId(id);
++    if (!_id) return null;
++    return orderOut(await orders.findOne({ _id }));
++  }
++
++  async function listOrdersForCustomer(customerId, { limit = 20 } = {}) {
++    if (!isNonNegInt(limit)) throw appError("VALIDATION", "invalid limit");
++    const custId = toObjectId(customerId);
++    if (!custId || limit === 0) return [];
++    const docs = await orders.find({ customerId: custId }).sort({ createdAt: -1, _id: -1 }).limit(limit).toArray();
++    return docs.map(orderOut);
++  }
++
++  async function updateOrderStatus(orderId, status) {
++    if (!STATUSES.includes(status)) throw appError("INVALID_TRANSITION", `unknown status ${status}`);
++    const _id = toObjectId(orderId);
++    if (!_id) throw appError("NOT_FOUND", "order not found");
++
++    const updated = await inTransaction(async (session) => {
++      const current = await orders.findOne({ _id }, { session });
++      if (!current) throw appError("NOT_FOUND", "order not found");
++      if (!TRANSITIONS[current.status]?.has(status)) {
++        throw appError("INVALID_TRANSITION", `cannot go from ${current.status} to ${status}`);
++      }
++      // Compare-and-set on the status read above; a concurrent change makes this a write
++      // conflict (retried by withTransaction) or a no-match (re-validated on retry).
++      const after = await orders.findOneAndUpdate(
++        { _id, status: current.status },
++        { $set: { status } },
++        { session, returnDocument: "after" },
++      );
++      if (!after) throw appError("INVALID_TRANSITION", "order status changed concurrently");
++
++      if (status === "cancelled") {
++        const ops = current.items.map((it) => ({
++          updateOne: { filter: { _id: it.productId }, update: { $inc: { stock: it.qty } } },
++        }));
++        await products.bulkWrite(ops, { session, ordered: true });
++      }
++      return after;
++    });
++    return orderOut(updated);
++  }
++
++  // ----- reviews -----
++
++  async function addReview({ productId, customerId, rating, body } = {}) {
++    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
++      throw appError("VALIDATION", "rating must be an integer 1-5");
++    }
++    if (body != null && typeof body !== "string") throw appError("VALIDATION", "body must be a string");
++    const pid = toObjectId(productId);
++    const cid = toObjectId(customerId);
++    if (!pid) throw appError("NOT_FOUND", "product not found");
++    if (!cid) throw appError("NOT_FOUND", "customer not found");
++
++    const [product, customer] = await Promise.all([
++      products.findOne({ _id: pid }, { projection: { _id: 1 } }),
++      customers.findOne({ _id: cid }, { projection: { _id: 1 } }),
++    ]);
++    if (!product) throw appError("NOT_FOUND", "product not found");
++    if (!customer) throw appError("NOT_FOUND", "customer not found");
++
++    const purchase = await orders.findOne(
++      { customerId: cid, "items.productId": pid, status: { $ne: "cancelled" } },
++      { projection: { _id: 1 } },
++    );
++    if (!purchase) throw appError("NOT_PURCHASED", "customer has not purchased this product");
++
++    const doc = { _id: new ObjectId(), productId: pid, customerId: cid, rating, body: body ?? "", createdAt: new Date() };
++    try {
++      await reviews.insertOne(doc);
++    } catch (err) {
++      throw mapDbError(err, "customer already reviewed this product");
++    }
++    return reviewOut(doc);
++  }
++
++  async function getProductWithReviews(productId) {
++    const pid = toObjectId(productId);
++    if (!pid) return null;
++    const product = await products.findOne({ _id: pid });
++    if (!product) return null;
++    const [agg] = await reviews
++      .aggregate([
++        { $match: { productId: pid } },
++        {
++          $facet: {
++            stats: [{ $group: { _id: null, count: { $sum: 1 }, avg: { $avg: "$rating" } } }],
++            latest: [{ $sort: { createdAt: -1, _id: -1 } }, { $limit: 5 }],
++          },
++        },
++      ])
++      .toArray();
++    const stats = agg.stats[0];
++    return {
++      product: productOut(product),
++      reviewCount: stats?.count ?? 0,
++      avgRating: stats ? Math.round(stats.avg * 100) / 100 : null,
++      latestReviews: agg.latest.map(reviewOut),
++    };
++  }
++
++  // ----- reports -----
++
++  async function topProductsByRevenue({ since, limit = 5 } = {}) {
++    const sinceDate = since instanceof Date ? since : new Date(since);
++    if (Number.isNaN(sinceDate.getTime())) throw appError("VALIDATION", "invalid since");
++    if (!isNonNegInt(limit)) throw appError("VALIDATION", "invalid limit");
++    if (limit === 0) return [];
++    const rows = await orders
++      .aggregate([
++        { $match: { createdAt: { $gte: sinceDate }, status: { $ne: "cancelled" } } },
++        { $unwind: "$items" },
++        {
++          $group: {
++            _id: "$items.productId",
++            unitsSold: { $sum: "$items.qty" },
++            revenueCents: { $sum: { $multiply: ["$items.qty", "$items.priceCents"] } },
++          },
++        },
++        { $sort: { revenueCents: -1, _id: 1 } },
++        { $limit: limit },
++        { $lookup: { from: "products", localField: "_id", foreignField: "_id", as: "product", pipeline: [{ $project: { name: 1 } }] } },
++      ])
++      .toArray();
++    return rows.map((r) => ({
++      productId: r._id.toHexString(),
++      name: r.product[0]?.name ?? null,
++      unitsSold: r.unitsSold,
++      revenueCents: r.revenueCents,
++    }));
++  }
++
++  return {
++    init,
++    createCustomer,
++    getCustomer,
++    createProduct,
++    getProduct,
++    listProducts,
++    placeOrder,
++    getOrder,
++    listOrdersForCustomer,
++    updateOrderStatus,
++    addReview,
++    getProductWithReviews,
++    topProductsByRevenue,
++  };
++}
++

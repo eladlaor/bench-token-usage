@@ -1,0 +1,139 @@
+{
+  "protocolVersion": "1.0.0",
+  "tag": "main",
+  "app": "taskboard",
+  "lane": "postgres",
+  "repeat": 3,
+  "status": "pass",
+  "startedAt": "2026-12-30T14:51:12.273Z",
+  "finishedAt": "2026-12-30T14:53:57.802Z",
+  "harness": {
+    "claudeCodeVersion": "2.1.358 (Claude Code)",
+    "args": [
+      "-p",
+      "--bare",
+      "--append-system-prompt",
+      "Harness note: shell output redirection into files (cat > file, tee, etc.) is blocked. Create new files with the Edit tool (an empty old_string creates the file) and change files with Edit.",
+      "--model",
+      "claude-opus-5-5",
+      "--effort",
+      "high",
+      "--setting-sources",
+      "",
+      "--strict-mcp-config",
+      "--tools",
+      "Bash,Read,Edit,Write,Glob,Grep",
+      "--disable-slash-commands",
+      "--no-session-persistence",
+      "--permission-mode",
+      "dontAsk",
+      "--allowedTools",
+      "Read,Edit,Write,Glob,Grep,Bash(npm test:*),Bash(npm run test:*),Bash(node:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(wc:*),Bash(git diff:*),Bash(git status:*)",
+      "--output-format",
+      "stream-json",
+      "--verbose"
+    ],
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "tools": "Bash,Read,Edit,Write,Glob,Grep",
+    "allowedTools": [
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "Bash(npm test:*)",
+      "Bash(npm run test:*)",
+      "Bash(node:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(grep:*)",
+      "Bash(wc:*)",
+      "Bash(git diff:*)",
+      "Bash(git status:*)"
+    ],
+    "permissionMode": "dontAsk",
+    "appendedSystemPrompt": "Harness note: shell output redirection into files (cat > file, tee, etc.) is blocked. Create new files with the Edit tool (an empty old_string creates the file) and change files with Edit."
+  },
+  "environment": {
+    "node": "v26.15.1",
+    "driver": {
+      "name": "pg",
+      "version": "8.22.0"
+    },
+    "dbName": "dlb_main_taskboard_postgres_r3"
+  },
+  "agent": {
+    "exitCode": 0,
+    "timedOut": false,
+    "wallMs": 164085
+  },
+  "usage": {
+    "inputTokens": 20,
+    "cacheCreationTokens": 28961,
+    "cacheReadTokens": 131695,
+    "outputTokens": 20196,
+    "totalTokens": 180872,
+    "contextTokens": 160676,
+    "costUsd": 0.5751439999999999,
+    "apiCalls": 9,
+    "numTurns": 11,
+    "durationMs": 163947,
+    "durationApiMs": 162682,
+    "isError": false,
+    "stopReason": "success",
+    "byModel": {
+      "claude-opus-5-5": {
+        "inputTokens": 20,
+        "cacheCreationTokens": 28961,
+        "cacheReadTokens": 131695,
+        "outputTokens": 20196,
+        "costUsd": 0.5751439999999999
+      }
+    },
+    "perMessageCrossCheck": {
+      "inputTokens": 20,
+      "cacheCreationTokens": 28961,
+      "cacheReadTokens": 131695,
+      "outputTokens": 95
+    }
+  },
+  "usageError": null,
+  "tests": {
+    "exitCode": 0,
+    "tests": 10,
+    "pass": 10,
+    "fail": 0
+  },
+  "integrity": {
+    "tamperedProtectedFiles": [],
+    "wrongDriverImported": false,
+    "liveDbRecords": 149
+  },
+  "liveDbRecordsByTable": {
+    "public.users": 41,
+    "public.workspaces": 11,
+    "public.workspace_members": 31,
+    "public.projects": 13,
+    "public.tasks": 15,
+    "public.task_assignees": 15,
+    "public.labels": 10,
+    "public.task_labels": 10,
+    "public.comments": 3
+  },
+  "code": {
+    "changedFiles": [
+      "src/repo.mjs",
+      "src/schema.mjs"
+    ],
+    "srcFiles": [
+      "db.mjs",
+      "repo.mjs",
+      "schema.mjs"
+    ],
+    "locAdded": 653
+  },
+  "frozenSha": "47bb41be91794ede37f6e2d20a024e758bd75bac"
+}

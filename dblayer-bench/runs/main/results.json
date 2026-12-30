@@ -1,0 +1,1469 @@
+{
+  "protocolVersion": "1.0.0",
+  "tag": "main",
+  "generatedAt": "2026-12-30T15:22:32.999Z",
+  "primaryMetric": "totalTokens",
+  "apps": {
+    "storefront": {
+      "lanes": {
+        "mongo": {
+          "n": 10,
+          "passed": 10,
+          "totalTokens": {
+            "median": 89252.5,
+            "q1": 86990.25,
+            "q3": 90524,
+            "min": 42454,
+            "max": 119413,
+            "values": [
+              42454,
+              68444,
+              86681,
+              87918,
+              88896,
+              89609,
+              90389,
+              90569,
+              111328,
+              119413
+            ]
+          },
+          "outputTokens": {
+            "median": 11036,
+            "q1": 10706.5,
+            "q3": 11441.75,
+            "min": 10261,
+            "max": 13321,
+            "values": [
+              10261,
+              10458,
+              10691,
+              10753,
+              10876,
+              11196,
+              11297,
+              11490,
+              11492,
+              13321
+            ]
+          },
+          "contextTokens": {
+            "median": 78227.5,
+            "q1": 76427.75,
+            "q3": 79254,
+            "min": 32193,
+            "max": 106092,
+            "values": [
+              32193,
+              57753,
+              76223,
+              77042,
+              77599,
+              78856,
+              78897,
+              79373,
+              99838,
+              106092
+            ]
+          },
+          "costUsd": {
+            "median": 0.33192050000000006,
+            "q1": 0.32075155,
+            "q3": 0.3450346,
+            "min": 0.30030660000000003,
+            "max": 0.40105399999999997,
+            "values": [
+              0.30030660000000003,
+              0.3169042,
+              0.3185906,
+              0.3272344,
+              0.32801240000000004,
+              0.33582860000000003,
+              0.33728739999999996,
+              0.34761700000000006,
+              0.3503740000000001,
+              0.40105399999999997
+            ]
+          },
+          "apiCalls": {
+            "median": 6,
+            "q1": 5.25,
+            "q3": 6,
+            "min": 3,
+            "max": 8,
+            "values": [
+              3,
+              5,
+              5,
+              6,
+              6,
+              6,
+              6,
+              6,
+              7,
+              8
+            ]
+          },
+          "wallMs": {
+            "median": 90005.5,
+            "q1": 84498.5,
+            "q3": 95792.75,
+            "min": 76789,
+            "max": 115888,
+            "values": [
+              76789,
+              83130,
+              83430,
+              87704,
+              88529,
+              91482,
+              94391,
+              96260,
+              100682,
+              115888
+            ]
+          },
+          "locAdded": {
+            "median": 503,
+            "q1": 498,
+            "q3": 524.5,
+            "min": 481,
+            "max": 540,
+            "values": [
+              481,
+              486,
+              498,
+              498,
+              501,
+              505,
+              520,
+              526,
+              533,
+              540
+            ]
+          },
+          "deniedToolCalls": {
+            "median": 1,
+            "q1": 0.25,
+            "q3": 1,
+            "min": 0,
+            "max": 1,
+            "values": [
+              0,
+              0,
+              0,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "postgres": {
+          "n": 10,
+          "passed": 10,
+          "totalTokens": {
+            "median": 88558,
+            "q1": 86330.75,
+            "q3": 90345.75,
+            "min": 72089,
+            "max": 145094,
+            "values": [
+              72089,
+              83979,
+              86026,
+              87245,
+              88430,
+              88686,
+              89007,
+              90792,
+              112779,
+              145094
+            ]
+          },
+          "outputTokens": {
+            "median": 12840.5,
+            "q1": 12222.5,
+            "q3": 13390,
+            "min": 11548,
+            "max": 15638,
+            "values": [
+              11548,
+              11606,
+              12210,
+              12260,
+              12821,
+              12860,
+              13099,
+              13487,
+              13658,
+              15638
+            ]
+          },
+          "contextTokens": {
+            "median": 75459.5,
+            "q1": 73968,
+            "q3": 78329.75,
+            "min": 59829,
+            "max": 129456,
+            "values": [
+              59829,
+              72373,
+              73816,
+              74424,
+              75349,
+              75570,
+              75587,
+              79244,
+              99292,
+              129456
+            ]
+          },
+          "costUsd": {
+            "median": 0.3731402,
+            "q1": 0.35646225,
+            "q3": 0.39466404999999993,
+            "min": 0.3426766,
+            "max": 0.4612828,
+            "values": [
+              0.3426766,
+              0.34346679999999996,
+              0.3552226,
+              0.3601812,
+              0.37250839999999996,
+              0.373772,
+              0.388573,
+              0.39669439999999995,
+              0.3967678,
+              0.4612828
+            ]
+          },
+          "apiCalls": {
+            "median": 6,
+            "q1": 6,
+            "q3": 6,
+            "min": 5,
+            "max": 8,
+            "values": [
+              5,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              7,
+              8
+            ]
+          },
+          "wallMs": {
+            "median": 102700.5,
+            "q1": 97874,
+            "q3": 107226,
+            "min": 93281,
+            "max": 119257,
+            "values": [
+              93281,
+              94918,
+              97718,
+              98342,
+              101750,
+              103651,
+              103932,
+              108324,
+              109118,
+              119257
+            ]
+          },
+          "locAdded": {
+            "median": 545.5,
+            "q1": 524.5,
+            "q3": 580,
+            "min": 463,
+            "max": 624,
+            "values": [
+              463,
+              486,
+              522,
+              532,
+              543,
+              548,
+              568,
+              584,
+              593,
+              624
+            ]
+          },
+          "deniedToolCalls": {
+            "median": 0,
+            "q1": 0,
+            "q3": 0,
+            "min": 0,
+            "max": 1,
+            "values": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              1
+            ]
+          }
+        }
+      },
+      "comparisons": {
+        "totalTokens": {
+          "mongoOverPostgres": 1.0078423180288625,
+          "pctDiff": 0.7842318028862483,
+          "ci95": [
+            0.872439084843449,
+            1.1352123592507533
+          ],
+          "mannWhitneyU": 49,
+          "p": 0.9705124596765463
+        },
+        "outputTokens": {
+          "mongoOverPostgres": 0.859468089248861,
+          "pctDiff": -14.053191075113903,
+          "ci95": [
+            0.8064061689033885,
+            0.9312239476910502
+          ],
+          "mannWhitneyU": 93,
+          "p": 0.0004871289701011063
+        },
+        "contextTokens": {
+          "mongoOverPostgres": 1.0366819287167288,
+          "pctDiff": 3.6681928716728818,
+          "ci95": [
+            0.8763218622574719,
+            1.1840391203228222
+          ],
+          "mannWhitneyU": 39,
+          "p": 0.43587217735824546
+        },
+        "costUsd": {
+          "mongoOverPostgres": 0.88953294230962,
+          "pctDiff": -11.046705769038,
+          "ci95": [
+            0.8258072029140141,
+            0.9573675733900211
+          ],
+          "mannWhitneyU": 87,
+          "p": 0.0038862066725843815
+        },
+        "apiCalls": {
+          "mongoOverPostgres": 1,
+          "pctDiff": 0,
+          "ci95": [
+            0.8333333333333334,
+            1.0833333333333333
+          ],
+          "mannWhitneyU": 58.5,
+          "p": 0.52884886011821
+        },
+        "wallMs": {
+          "mongoOverPostgres": 0.8763881383245457,
+          "pctDiff": -12.361186167545435,
+          "ci95": [
+            0.8062622493592643,
+            0.9724115066816281
+          ],
+          "mannWhitneyU": 84,
+          "p": 0.00893069778518695
+        },
+        "locAdded": {
+          "mongoOverPostgres": 0.922089825847846,
+          "pctDiff": -7.7910174152153955,
+          "ci95": [
+            0.8578767123287672,
+            0.9950396825396826
+          ],
+          "mannWhitneyU": 76.5,
+          "p": 0.04325705254497824
+        },
+        "deniedToolCalls": {
+          "mongoOverPostgres": null,
+          "pctDiff": null,
+          "ci95": [
+            null,
+            null
+          ],
+          "mannWhitneyU": 25,
+          "p": 0.06301283855463422
+        }
+      },
+      "primaryPassingRunsOnly": {
+        "mongoOverPostgres": 1.0078423180288625,
+        "pctDiff": 0.7842318028862483,
+        "ci95": [
+          0.872439084843449,
+          1.1352123592507533
+        ],
+        "mannWhitneyU": 49,
+        "p": 0.9705124596765463
+      },
+      "verdict": "PostgreSQL lower, not significant"
+    },
+    "taskboard": {
+      "lanes": {
+        "mongo": {
+          "n": 10,
+          "passed": 10,
+          "totalTokens": {
+            "median": 97180,
+            "q1": 81512,
+            "q3": 118556.25,
+            "min": 75943,
+            "max": 123115,
+            "values": [
+              75943,
+              77676,
+              78651,
+              90095,
+              92137,
+              102223,
+              115518,
+              119569,
+              122615,
+              123115
+            ]
+          },
+          "outputTokens": {
+            "median": 14951,
+            "q1": 14321,
+            "q3": 16396.5,
+            "min": 13534,
+            "max": 17616,
+            "values": [
+              13534,
+              14106,
+              14304,
+              14372,
+              14450,
+              15452,
+              16269,
+              16439,
+              16610,
+              17616
+            ]
+          },
+          "contextTokens": {
+            "median": 81186,
+            "q1": 66526.25,
+            "q3": 104253.25,
+            "min": 61493,
+            "max": 106676,
+            "values": [
+              61493,
+              63199,
+              63372,
+              75989,
+              77765,
+              84607,
+              98908,
+              106035,
+              106346,
+              106676
+            ]
+          },
+          "costUsd": {
+            "median": 0.4226802,
+            "q1": 0.4060320500000001,
+            "q3": 0.4721961,
+            "min": 0.4028798,
+            "max": 0.49317779999999994,
+            "values": [
+              0.4028798,
+              0.405151,
+              0.4054992000000001,
+              0.4076306,
+              0.41287979999999996,
+              0.43248060000000005,
+              0.4673436,
+              0.4738136,
+              0.47417919999999997,
+              0.49317779999999994
+            ]
+          },
+          "apiCalls": {
+            "median": 6,
+            "q1": 5.25,
+            "q3": 7,
+            "min": 5,
+            "max": 7,
+            "values": [
+              5,
+              5,
+              5,
+              6,
+              6,
+              6,
+              7,
+              7,
+              7,
+              7
+            ]
+          },
+          "wallMs": {
+            "median": 122435,
+            "q1": 117633.5,
+            "q3": 135770.5,
+            "min": 112508,
+            "max": 148675,
+            "values": [
+              112508,
+              116343,
+              117105,
+              119219,
+              121640,
+              123230,
+              132181,
+              136967,
+              141242,
+              148675
+            ]
+          },
+          "locAdded": {
+            "median": 607,
+            "q1": 603,
+            "q3": 621.75,
+            "min": 595,
+            "max": 646,
+            "values": [
+              595,
+              599,
+              602,
+              606,
+              607,
+              607,
+              612,
+              625,
+              633,
+              646
+            ]
+          },
+          "deniedToolCalls": {
+            "median": 1,
+            "q1": 0,
+            "q3": 1,
+            "min": 0,
+            "max": 1,
+            "values": [
+              0,
+              0,
+              0,
+              0,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        "postgres": {
+          "n": 10,
+          "passed": 10,
+          "totalTokens": {
+            "median": 103638,
+            "q1": 98364.5,
+            "q3": 121147.75,
+            "min": 91359,
+            "max": 180872,
+            "values": [
+              91359,
+              95375,
+              97276,
+              101630,
+              102419,
+              104857,
+              112009,
+              124194,
+              128253,
+              180872
+            ]
+          },
+          "outputTokens": {
+            "median": 17040.5,
+            "q1": 15823.5,
+            "q3": 17408.25,
+            "min": 14171,
+            "max": 20196,
+            "values": [
+              14171,
+              15164,
+              15581,
+              16551,
+              16853,
+              17228,
+              17259,
+              17458,
+              17692,
+              20196
+            ]
+          },
+          "contextTokens": {
+            "median": 86178,
+            "q1": 82465.5,
+            "q3": 104370,
+            "min": 77188,
+            "max": 160676,
+            "values": [
+              77188,
+              80211,
+              81695,
+              84777,
+              85191,
+              87165,
+              94551,
+              107643,
+              110994,
+              160676
+            ]
+          },
+          "costUsd": {
+            "median": 0.47672000000000003,
+            "q1": 0.4484003,
+            "q3": 0.49029005,
+            "min": 0.40447240000000007,
+            "max": 0.5751439999999999,
+            "values": [
+              0.40447240000000007,
+              0.43000580000000005,
+              0.440889,
+              0.47093419999999997,
+              0.47273420000000005,
+              0.48070580000000007,
+              0.49018039999999996,
+              0.4903266,
+              0.49550700000000003,
+              0.5751439999999999
+            ]
+          },
+          "apiCalls": {
+            "median": 6,
+            "q1": 6,
+            "q3": 6.75,
+            "min": 6,
+            "max": 9,
+            "values": [
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              7,
+              7,
+              9
+            ]
+          },
+          "wallMs": {
+            "median": 135273,
+            "q1": 130736.5,
+            "q3": 140402.5,
+            "min": 117466,
+            "max": 164085,
+            "values": [
+              117466,
+              119649,
+              129374,
+              134824,
+              134969,
+              135577,
+              139858,
+              140584,
+              142271,
+              164085
+            ]
+          },
+          "locAdded": {
+            "median": 611,
+            "q1": 569.75,
+            "q3": 628.75,
+            "min": 566,
+            "max": 653,
+            "values": [
+              566,
+              566,
+              569,
+              572,
+              606,
+              616,
+              628,
+              629,
+              634,
+              653
+            ]
+          },
+          "deniedToolCalls": {
+            "median": 0,
+            "q1": 0,
+            "q3": 0,
+            "min": 0,
+            "max": 1,
+            "values": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      },
+      "comparisons": {
+        "totalTokens": {
+          "mongoOverPostgres": 0.9376869488025628,
+          "pctDiff": -6.231305119743724,
+          "ci95": [
+            0.7218624107238351,
+            1.1719635969791569
+          ],
+          "mannWhitneyU": 67,
+          "p": 0.21756262313537855
+        },
+        "outputTokens": {
+          "mongoOverPostgres": 0.877380358557554,
+          "pctDiff": -12.261964144244597,
+          "ci95": [
+            0.824529835152078,
+            1.0126353790613718
+          ],
+          "mannWhitneyU": 77,
+          "p": 0.04325705254497824
+        },
+        "contextTokens": {
+          "mongoOverPostgres": 0.9420733829979809,
+          "pctDiff": -5.792661700201906,
+          "ci95": [
+            0.6974839860001321,
+            1.2310959200346003
+          ],
+          "mannWhitneyU": 68,
+          "p": 0.19031587607439002
+        },
+        "costUsd": {
+          "mongoOverPostgres": 0.8866424735693907,
+          "pctDiff": -11.335752643060925,
+          "ci95": [
+            0.8314690257183274,
+            1.0230554565602101
+          ],
+          "mannWhitneyU": 73,
+          "p": 0.08920955205784926
+        },
+        "apiCalls": {
+          "mongoOverPostgres": 1,
+          "pctDiff": 0,
+          "ci95": [
+            0.8333333333333334,
+            1.1666666666666667
+          ],
+          "mannWhitneyU": 57.5,
+          "p": 0.5787416917447877
+        },
+        "wallMs": {
+          "mongoOverPostgres": 0.9050956214469997,
+          "pctDiff": -9.490437855300026,
+          "ci95": [
+            0.8466635374253622,
+            1.0255922449942818
+          ],
+          "mannWhitneyU": 69,
+          "p": 0.16549394877568252
+        },
+        "locAdded": {
+          "mongoOverPostgres": 0.9934533551554828,
+          "pctDiff": -0.6546644844517169,
+          "ci95": [
+            0.9612034837688044,
+            1.0769230769230769
+          ],
+          "mannWhitneyU": 45.5,
+          "p": 0.7393643508194592
+        },
+        "deniedToolCalls": {
+          "mongoOverPostgres": null,
+          "pctDiff": null,
+          "ci95": [
+            null,
+            null
+          ],
+          "mannWhitneyU": 25,
+          "p": 0.06301283855463422
+        }
+      },
+      "primaryPassingRunsOnly": {
+        "mongoOverPostgres": 0.9376869488025628,
+        "pctDiff": -6.231305119743724,
+        "ci95": [
+          0.7218624107238351,
+          1.1719635969791569
+        ],
+        "mannWhitneyU": 67,
+        "p": 0.21756262313537855
+      },
+      "verdict": "MongoDB lower, not significant"
+    }
+  },
+  "pooledGeoMeanRatio": 0.9721319807858325,
+  "runs": [
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 1,
+      "status": "pass",
+      "totalTokens": 119413,
+      "outputTokens": 13321,
+      "contextTokens": 106092,
+      "costUsd": 0.40105399999999997,
+      "apiCalls": 8,
+      "wallMs": 115888,
+      "locAdded": 540,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 10,
+      "status": "pass",
+      "totalTokens": 90389,
+      "outputTokens": 11492,
+      "contextTokens": 78897,
+      "costUsd": 0.34761700000000006,
+      "apiCalls": 5,
+      "wallMs": 94391,
+      "locAdded": 498,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 2,
+      "status": "pass",
+      "totalTokens": 87918,
+      "outputTokens": 10876,
+      "contextTokens": 77042,
+      "costUsd": 0.3272344,
+      "apiCalls": 6,
+      "wallMs": 91482,
+      "locAdded": 505,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 3,
+      "status": "pass",
+      "totalTokens": 88896,
+      "outputTokens": 11297,
+      "contextTokens": 77599,
+      "costUsd": 0.33728739999999996,
+      "apiCalls": 6,
+      "wallMs": 88529,
+      "locAdded": 526,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 4,
+      "status": "pass",
+      "totalTokens": 68444,
+      "outputTokens": 10691,
+      "contextTokens": 57753,
+      "costUsd": 0.3169042,
+      "apiCalls": 5,
+      "wallMs": 83130,
+      "locAdded": 486,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 5,
+      "status": "pass",
+      "totalTokens": 42454,
+      "outputTokens": 10261,
+      "contextTokens": 32193,
+      "costUsd": 0.30030660000000003,
+      "apiCalls": 3,
+      "wallMs": 76789,
+      "locAdded": 501,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 6,
+      "status": "pass",
+      "totalTokens": 111328,
+      "outputTokens": 11490,
+      "contextTokens": 99838,
+      "costUsd": 0.3503740000000001,
+      "apiCalls": 7,
+      "wallMs": 100682,
+      "locAdded": 498,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 7,
+      "status": "pass",
+      "totalTokens": 89609,
+      "outputTokens": 10753,
+      "contextTokens": 78856,
+      "costUsd": 0.32801240000000004,
+      "apiCalls": 6,
+      "wallMs": 83430,
+      "locAdded": 520,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 8,
+      "status": "pass",
+      "totalTokens": 86681,
+      "outputTokens": 10458,
+      "contextTokens": 76223,
+      "costUsd": 0.3185906,
+      "apiCalls": 6,
+      "wallMs": 87704,
+      "locAdded": 481,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "mongo",
+      "repeat": 9,
+      "status": "pass",
+      "totalTokens": 90569,
+      "outputTokens": 11196,
+      "contextTokens": 79373,
+      "costUsd": 0.33582860000000003,
+      "apiCalls": 6,
+      "wallMs": 96260,
+      "locAdded": 533,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 1,
+      "status": "pass",
+      "totalTokens": 88686,
+      "outputTokens": 13099,
+      "contextTokens": 75587,
+      "costUsd": 0.388573,
+      "apiCalls": 6,
+      "wallMs": 103651,
+      "locAdded": 584,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 10,
+      "status": "pass",
+      "totalTokens": 90792,
+      "outputTokens": 11548,
+      "contextTokens": 79244,
+      "costUsd": 0.34346679999999996,
+      "apiCalls": 6,
+      "wallMs": 94918,
+      "locAdded": 486,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 2,
+      "status": "pass",
+      "totalTokens": 88430,
+      "outputTokens": 12860,
+      "contextTokens": 75570,
+      "costUsd": 0.373772,
+      "apiCalls": 6,
+      "wallMs": 103932,
+      "locAdded": 522,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 3,
+      "status": "pass",
+      "totalTokens": 86026,
+      "outputTokens": 12210,
+      "contextTokens": 73816,
+      "costUsd": 0.3601812,
+      "apiCalls": 6,
+      "wallMs": 98342,
+      "locAdded": 463,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 4,
+      "status": "pass",
+      "totalTokens": 83979,
+      "outputTokens": 11606,
+      "contextTokens": 72373,
+      "costUsd": 0.3426766,
+      "apiCalls": 6,
+      "wallMs": 93281,
+      "locAdded": 548,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 5,
+      "status": "pass",
+      "totalTokens": 112779,
+      "outputTokens": 13487,
+      "contextTokens": 99292,
+      "costUsd": 0.39669439999999995,
+      "apiCalls": 7,
+      "wallMs": 109118,
+      "locAdded": 532,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 6,
+      "status": "pass",
+      "totalTokens": 72089,
+      "outputTokens": 12260,
+      "contextTokens": 59829,
+      "costUsd": 0.3552226,
+      "apiCalls": 5,
+      "wallMs": 97718,
+      "locAdded": 543,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 7,
+      "status": "pass",
+      "totalTokens": 145094,
+      "outputTokens": 15638,
+      "contextTokens": 129456,
+      "costUsd": 0.4612828,
+      "apiCalls": 8,
+      "wallMs": 119257,
+      "locAdded": 568,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 8,
+      "status": "pass",
+      "totalTokens": 89007,
+      "outputTokens": 13658,
+      "contextTokens": 75349,
+      "costUsd": 0.3967678,
+      "apiCalls": 6,
+      "wallMs": 108324,
+      "locAdded": 593,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "storefront",
+      "lane": "postgres",
+      "repeat": 9,
+      "status": "pass",
+      "totalTokens": 87245,
+      "outputTokens": 12821,
+      "contextTokens": 74424,
+      "costUsd": 0.37250839999999996,
+      "apiCalls": 6,
+      "wallMs": 101750,
+      "locAdded": 624,
+      "testsPass": 9,
+      "testsTotal": 9,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 1,
+      "status": "pass",
+      "totalTokens": 78651,
+      "outputTokens": 15452,
+      "contextTokens": 63199,
+      "costUsd": 0.43248060000000005,
+      "apiCalls": 5,
+      "wallMs": 123230,
+      "locAdded": 607,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 10,
+      "status": "pass",
+      "totalTokens": 123115,
+      "outputTokens": 16439,
+      "contextTokens": 106676,
+      "costUsd": 0.47417919999999997,
+      "apiCalls": 7,
+      "wallMs": 136967,
+      "locAdded": 646,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 2,
+      "status": "pass",
+      "totalTokens": 92137,
+      "outputTokens": 14372,
+      "contextTokens": 77765,
+      "costUsd": 0.41287979999999996,
+      "apiCalls": 6,
+      "wallMs": 119219,
+      "locAdded": 607,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 3,
+      "status": "pass",
+      "totalTokens": 102223,
+      "outputTokens": 17616,
+      "contextTokens": 84607,
+      "costUsd": 0.49317779999999994,
+      "apiCalls": 6,
+      "wallMs": 148675,
+      "locAdded": 612,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 4,
+      "status": "pass",
+      "totalTokens": 77676,
+      "outputTokens": 14304,
+      "contextTokens": 63372,
+      "costUsd": 0.4054992000000001,
+      "apiCalls": 5,
+      "wallMs": 116343,
+      "locAdded": 625,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 5,
+      "status": "pass",
+      "totalTokens": 119569,
+      "outputTokens": 13534,
+      "contextTokens": 106035,
+      "costUsd": 0.405151,
+      "apiCalls": 7,
+      "wallMs": 112508,
+      "locAdded": 595,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 6,
+      "status": "pass",
+      "totalTokens": 90095,
+      "outputTokens": 14106,
+      "contextTokens": 75989,
+      "costUsd": 0.4028798,
+      "apiCalls": 6,
+      "wallMs": 117105,
+      "locAdded": 633,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 7,
+      "status": "pass",
+      "totalTokens": 75943,
+      "outputTokens": 14450,
+      "contextTokens": 61493,
+      "costUsd": 0.4076306,
+      "apiCalls": 5,
+      "wallMs": 121640,
+      "locAdded": 606,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 8,
+      "status": "pass",
+      "totalTokens": 115518,
+      "outputTokens": 16610,
+      "contextTokens": 98908,
+      "costUsd": 0.4738136,
+      "apiCalls": 7,
+      "wallMs": 132181,
+      "locAdded": 602,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "taskboard",
+      "lane": "mongo",
+      "repeat": 9,
+      "status": "pass",
+      "totalTokens": 122615,
+      "outputTokens": 16269,
+      "contextTokens": 106346,
+      "costUsd": 0.4673436,
+      "apiCalls": 7,
+      "wallMs": 141242,
+      "locAdded": 599,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 1,
+      "status": "pass",
+      "totalTokens": 102419,
+      "outputTokens": 17228,
+      "contextTokens": 85191,
+      "costUsd": 0.48070580000000007,
+      "apiCalls": 6,
+      "wallMs": 135577,
+      "locAdded": 572,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 10,
+      "status": "pass",
+      "totalTokens": 95375,
+      "outputTokens": 15164,
+      "contextTokens": 80211,
+      "costUsd": 0.43000580000000005,
+      "apiCalls": 6,
+      "wallMs": 119649,
+      "locAdded": 569,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 2,
+      "status": "pass",
+      "totalTokens": 97276,
+      "outputTokens": 15581,
+      "contextTokens": 81695,
+      "costUsd": 0.440889,
+      "apiCalls": 6,
+      "wallMs": 129374,
+      "locAdded": 566,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 3,
+      "status": "pass",
+      "totalTokens": 180872,
+      "outputTokens": 20196,
+      "contextTokens": 160676,
+      "costUsd": 0.5751439999999999,
+      "apiCalls": 9,
+      "wallMs": 164085,
+      "locAdded": 653,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 1
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 4,
+      "status": "pass",
+      "totalTokens": 128253,
+      "outputTokens": 17259,
+      "contextTokens": 110994,
+      "costUsd": 0.49018039999999996,
+      "apiCalls": 7,
+      "wallMs": 140584,
+      "locAdded": 634,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 5,
+      "status": "pass",
+      "totalTokens": 101630,
+      "outputTokens": 16853,
+      "contextTokens": 84777,
+      "costUsd": 0.47273420000000005,
+      "apiCalls": 6,
+      "wallMs": 134824,
+      "locAdded": 628,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 6,
+      "status": "pass",
+      "totalTokens": 91359,
+      "outputTokens": 14171,
+      "contextTokens": 77188,
+      "costUsd": 0.40447240000000007,
+      "apiCalls": 6,
+      "wallMs": 117466,
+      "locAdded": 566,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 7,
+      "status": "pass",
+      "totalTokens": 104857,
+      "outputTokens": 17692,
+      "contextTokens": 87165,
+      "costUsd": 0.49550700000000003,
+      "apiCalls": 6,
+      "wallMs": 142271,
+      "locAdded": 616,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 8,
+      "status": "pass",
+      "totalTokens": 112009,
+      "outputTokens": 17458,
+      "contextTokens": 94551,
+      "costUsd": 0.4903266,
+      "apiCalls": 6,
+      "wallMs": 139858,
+      "locAdded": 606,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    },
+    {
+      "app": "taskboard",
+      "lane": "postgres",
+      "repeat": 9,
+      "status": "pass",
+      "totalTokens": 124194,
+      "outputTokens": 16551,
+      "contextTokens": 107643,
+      "costUsd": 0.47093419999999997,
+      "apiCalls": 7,
+      "wallMs": 134969,
+      "locAdded": 629,
+      "testsPass": 10,
+      "testsTotal": 10,
+      "deniedToolCalls": 0
+    }
+  ]
+}

@@ -1,0 +1,639 @@
+diff --git a/src/repo.mjs b/src/repo.mjs
+index 6aa0ebc..9b497dd 100644
+--- a/src/repo.mjs
++++ b/src/repo.mjs
+@@ -1,4 +1,557 @@
+-// Implement the repository described in SPEC.md.
++// PostgreSQL repository for the storefront (see SPEC.md).
++import { SCHEMA_STATEMENTS } from "./schema.mjs";
++
++const SCHEMA_LOCK_KEY = 0x5703e; // advisory lock key serialising concurrent init() calls
++
++const TRANSITIONS = {
++  placed: new Set(["paid", "cancelled"]),
++  paid: new Set(["shipped", "cancelled"]),
++  shipped: new Set(["delivered"]),
++  delivered: new Set(),
++  cancelled: new Set(),
++};
++
++// ---------------------------------------------------------------------------
++// Errors & validation helpers
++
++function appError(code, message) {
++  const err = new Error(message);
++  err.code = code;
++  return err;
++}
++
++const PG_UNIQUE_VIOLATION = "23505";
++const PG_FK_VIOLATION = "23503";
++const PG_CHECK_VIOLATION = "23514";
++const PG_NOT_NULL_VIOLATION = "23502";
++const RETRYABLE = new Set(["40001", "40P01"]); // serialization failure, deadlock
++
++/** Translate driver errors into domain errors; leave everything else untouched. */
++function mapPgError(err, duplicateMessage = "duplicate value") {
++  if (!err || typeof err.code !== "string" || err.code.length !== 5) return err;
++  switch (err.code) {
++    case PG_UNIQUE_VIOLATION:
++      return appError("DUPLICATE", duplicateMessage);
++    case PG_FK_VIOLATION:
++      return appError("NOT_FOUND", "referenced record not found");
++    case PG_CHECK_VIOLATION:
++    case PG_NOT_NULL_VIOLATION:
++      return appError("VALIDATION", err.message);
++    default:
++      return err;
++  }
++}
++
++const MAX_BIGINT = 9223372036854775807n;
++
++/** Parse an external id string into a bigint-safe string, or null if it cannot exist. */
++function parseId(id) {
++  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return String(id);
++  if (typeof id !== "string" || !/^[0-9]{1,19}$/.test(id)) return null;
++  const n = BigInt(id);
++  if (n < 1n || n > MAX_BIGINT) return null;
++  return n.toString();
++}
++
++function isNonNegInt(v) {
++  return Number.isInteger(v) && v >= 0 && v <= 2147483647;
++}
++
++function requireString(value, field) {
++  if (typeof value !== "string" || value.trim() === "") {
++    throw appError("VALIDATION", `${field} must be a non-empty string`);
++  }
++  return value;
++}
++
++function optionalNonNegInt(value, field) {
++  if (value === undefined || value === null) return null;
++  if (!isNonNegInt(value)) throw appError("VALIDATION", `${field} must be a non-negative integer`);
++  return value;
++}
++
++function pagingInt(value, field, dflt, max = 1000) {
++  if (value === undefined || value === null) return dflt;
++  if (!Number.isInteger(value) || value < 0) throw appError("VALIDATION", `${field} must be a non-negative integer`);
++  return Math.min(value, max);
++}
++
++// ---------------------------------------------------------------------------
++// Row mappers
++
++function toCustomer(r) {
++  return { id: String(r.id), email: r.email, name: r.name, createdAt: r.created_at };
++}
++
++function toProduct(r) {
++  return {
++    id: String(r.id),
++    sku: r.sku,
++    name: r.name,
++    priceCents: r.price_cents,
++    stock: r.stock,
++    tags: r.tags ?? [],
++  };
++}
++
++function toReview(r) {
++  return {
++    id: String(r.id),
++    productId: String(r.product_id),
++    customerId: String(r.customer_id),
++    rating: r.rating,
++    body: r.body,
++    createdAt: r.created_at,
++  };
++}
++
++const PRODUCT_COLS = "id, sku, name, price_cents, stock, tags";
++const ORDER_COLS =
++  "id, customer_id, status, ship_line1, ship_city, ship_postal_code, ship_country, created_at";
++const REVIEW_COLS = "id, product_id, customer_id, rating, body, created_at";
++
++// ---------------------------------------------------------------------------
++
+ export async function createRepo(conn) {
+-  throw new Error("not implemented");
++  const pool = conn.pool;
++
++  /** Run fn(client) inside a transaction, retrying on deadlock/serialization failures. */
++  async function tx(fn, { retries = 3 } = {}) {
++    for (let attempt = 0; ; attempt++) {
++      const client = await pool.connect();
++      try {
++        await client.query("BEGIN");
++        const result = await fn(client);
++        await client.query("COMMIT");
++        return result;
++      } catch (err) {
++        await client.query("ROLLBACK").catch(() => {});
++        if (RETRYABLE.has(err?.code) && attempt < retries) continue;
++        throw err;
++      } finally {
++        client.release();
++      }
++    }
++  }
++
++  /** Load full orders (with lines) for the given order rows, preserving row order. */
++  async function hydrateOrders(db, orderRows) {
++    if (orderRows.length === 0) return [];
++    const ids = orderRows.map((r) => r.id);
++    const { rows: lines } = await db.query(
++      `SELECT order_id, product_id, name, price_cents, qty
++         FROM order_items
++        WHERE order_id = ANY($1::bigint[])
++        ORDER BY order_id, line_no`,
++      [ids],
++    );
++    const byOrder = new Map(ids.map((id) => [String(id), []]));
++    for (const l of lines) {
++      byOrder.get(String(l.order_id)).push({
++        productId: String(l.product_id),
++        name: l.name,
++        priceCents: l.price_cents,
++        qty: l.qty,
++      });
++    }
++    return orderRows.map((r) => {
++      const items = byOrder.get(String(r.id));
++      return {
++        id: String(r.id),
++        customerId: String(r.customer_id),
++        status: r.status,
++        shippingAddress: {
++          line1: r.ship_line1,
++          city: r.ship_city,
++          postalCode: r.ship_postal_code,
++          country: r.ship_country,
++        },
++        items,
++        totalCents: items.reduce((sum, it) => sum + it.priceCents * it.qty, 0),
++        createdAt: r.created_at,
++      };
++    });
++  }
++
++  async function fetchOrder(db, orderId) {
++    const { rows } = await db.query(`SELECT ${ORDER_COLS} FROM orders WHERE id = $1`, [orderId]);
++    if (rows.length === 0) return null;
++    const [order] = await hydrateOrders(db, rows);
++    return order;
++  }
++
++  async function fetchProduct(db, productId) {
++    const { rows } = await db.query(`SELECT ${PRODUCT_COLS} FROM products WHERE id = $1`, [productId]);
++    return rows.length ? toProduct(rows[0]) : null;
++  }
++
++  return {
++    async init() {
++      await tx(async (client) => {
++        await client.query("SELECT pg_advisory_xact_lock($1)", [SCHEMA_LOCK_KEY]);
++        for (const stmt of SCHEMA_STATEMENTS) await client.query(stmt);
++      });
++    },
++
++    // ----------------------------------------------------------- customers
++
++    async createCustomer({ email, name } = {}) {
++      requireString(email, "email");
++      requireString(name, "name");
++      const normalized = email.trim().toLowerCase();
++      if (!/^[^\s@]+@[^\s@]+$/.test(normalized)) throw appError("VALIDATION", "email is invalid");
++      try {
++        const { rows } = await pool.query(
++          `INSERT INTO customers (email, name) VALUES ($1, $2)
++           RETURNING id, email, name, created_at`,
++          [normalized, name],
++        );
++        return toCustomer(rows[0]);
++      } catch (err) {
++        throw mapPgError(err, "email already registered");
++      }
++    },
++
++    async getCustomer(id) {
++      const cid = parseId(id);
++      if (!cid) return null;
++      const { rows } = await pool.query(
++        "SELECT id, email, name, created_at FROM customers WHERE id = $1",
++        [cid],
++      );
++      return rows.length ? toCustomer(rows[0]) : null;
++    },
++
++    // ------------------------------------------------------------ products
++
++    async createProduct({ sku, name, priceCents, stock, tags = [] } = {}) {
++      requireString(sku, "sku");
++      requireString(name, "name");
++      if (!isNonNegInt(priceCents)) throw appError("VALIDATION", "priceCents must be a non-negative integer");
++      if (!isNonNegInt(stock)) throw appError("VALIDATION", "stock must be a non-negative integer");
++      if (tags === null) tags = [];
++      if (!Array.isArray(tags) || !tags.every((t) => typeof t === "string")) {
++        throw appError("VALIDATION", "tags must be an array of strings");
++      }
++      try {
++        const { rows } = await pool.query(
++          `INSERT INTO products (sku, name, price_cents, stock, tags)
++           VALUES ($1, $2, $3, $4, $5::text[])
++           RETURNING ${PRODUCT_COLS}`,
++          [sku, name, priceCents, stock, [...new Set(tags)]],
++        );
++        return toProduct(rows[0]);
++      } catch (err) {
++        throw mapPgError(err, "sku already exists");
++      }
++    },
++
++    async getProduct(id) {
++      const pid = parseId(id);
++      if (!pid) return null;
++      return fetchProduct(pool, pid);
++    },
++
++    async listProducts({ tag, minPriceCents, maxPriceCents, limit, offset } = {}) {
++      if (tag !== undefined && tag !== null && typeof tag !== "string") {
++        throw appError("VALIDATION", "tag must be a string");
++      }
++      const min = optionalNonNegInt(minPriceCents, "minPriceCents");
++      const max = optionalNonNegInt(maxPriceCents, "maxPriceCents");
++      const lim = pagingInt(limit, "limit", 20);
++      const off = pagingInt(offset, "offset", 0, Number.MAX_SAFE_INTEGER);
++
++      const where = [];
++      const params = [];
++      if (typeof tag === "string") {
++        params.push([tag]);
++        where.push(`tags @> $${params.length}::text[]`);
++      }
++      if (min !== null) {
++        params.push(min);
++        where.push(`price_cents >= $${params.length}`);
++      }
++      if (max !== null) {
++        params.push(max);
++        where.push(`price_cents <= $${params.length}`);
++      }
++      const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
++      params.push(lim, off);
++      const { rows } = await pool.query(
++        `SELECT ${PRODUCT_COLS}, count(*) OVER () AS total
++           FROM products
++           ${whereSql}
++          ORDER BY name, id
++          LIMIT $${params.length - 1} OFFSET $${params.length}`,
++        params,
++      );
++      let total;
++      if (rows.length > 0) {
++        total = Number(rows[0].total);
++      } else {
++        // Page is empty (or offset past the end): count separately.
++        const countRes = await pool.query(
++          `SELECT count(*)::int AS total FROM products ${whereSql}`,
++          params.slice(0, -2),
++        );
++        total = countRes.rows[0].total;
++      }
++      return { items: rows.map(toProduct), total };
++    },
++
++    // -------------------------------------------------------------- orders
++
++    async placeOrder({ customerId, items, shippingAddress } = {}) {
++      if (!Array.isArray(items) || items.length === 0) {
++        throw appError("VALIDATION", "order must contain at least one item");
++      }
++      for (const it of items) {
++        if (!it || !Number.isInteger(it.qty) || it.qty < 1 || it.qty > 2147483647) {
++          throw appError("VALIDATION", "qty must be a positive integer");
++        }
++      }
++      const addr = shippingAddress ?? {};
++      for (const f of ["line1", "city", "postalCode", "country"]) {
++        requireString(addr[f], `shippingAddress.${f}`);
++      }
++
++      const cid = parseId(customerId);
++      if (!cid) throw appError("NOT_FOUND", "customer not found");
++      const lines = items.map((it) => {
++        const pid = parseId(it.productId);
++        if (!pid) throw appError("NOT_FOUND", `product ${it.productId} not found`);
++        return { productId: pid, qty: it.qty };
++      });
++
++      // Total quantity required per product (a product may appear on several lines).
++      const needed = new Map();
++      for (const l of lines) needed.set(l.productId, (needed.get(l.productId) ?? 0) + l.qty);
++      const productIds = [...needed.keys()];
++
++      return tx(async (client) => {
++        const cust = await client.query("SELECT 1 FROM customers WHERE id = $1 FOR KEY SHARE", [cid]);
++        if (cust.rowCount === 0) throw appError("NOT_FOUND", "customer not found");
++
++        // Lock the product rows in a deterministic order to avoid deadlocks.
++        const { rows: prows } = await client.query(
++          `SELECT id, name, price_cents, stock
++             FROM products
++            WHERE id = ANY($1::bigint[])
++            ORDER BY id
++              FOR UPDATE`,
++          [productIds],
++        );
++        const products = new Map(prows.map((p) => [String(p.id), p]));
++        for (const pid of productIds) {
++          if (!products.has(pid)) throw appError("NOT_FOUND", `product ${pid} not found`);
++        }
++        for (const [pid, qty] of needed) {
++          if (products.get(pid).stock < qty) {
++            throw appError("OUT_OF_STOCK", `insufficient stock for product ${pid}`);
++          }
++        }
++
++        await client.query(
++          `UPDATE products p
++              SET stock = p.stock - n.qty
++             FROM unnest($1::bigint[], $2::int[]) AS n(id, qty)
++            WHERE p.id = n.id`,
++          [productIds, productIds.map((pid) => needed.get(pid))],
++        );
++
++        const { rows: orows } = await client.query(
++          `INSERT INTO orders (customer_id, ship_line1, ship_city, ship_postal_code, ship_country)
++           VALUES ($1, $2, $3, $4, $5)
++           RETURNING id`,
++          [cid, addr.line1, addr.city, addr.postalCode, addr.country],
++        );
++        const orderId = orows[0].id;
++
++        await client.query(
++          `INSERT INTO order_items (order_id, line_no, product_id, name, price_cents, qty)
++           SELECT $1, l.line_no, l.product_id, l.name, l.price_cents, l.qty
++             FROM unnest($2::int[], $3::bigint[], $4::text[], $5::int[], $6::int[])
++                  AS l(line_no, product_id, name, price_cents, qty)`,
++          [
++            orderId,
++            lines.map((_, i) => i + 1),
++            lines.map((l) => l.productId),
++            lines.map((l) => products.get(l.productId).name),
++            lines.map((l) => products.get(l.productId).price_cents),
++            lines.map((l) => l.qty),
++          ],
++        );
++
++        return fetchOrder(client, orderId);
++      }).catch((err) => {
++        throw mapPgError(err);
++      });
++    },
++
++    async getOrder(id) {
++      const oid = parseId(id);
++      if (!oid) return null;
++      return fetchOrder(pool, oid);
++    },
++
++    async listOrdersForCustomer(customerId, { limit } = {}) {
++      const cid = parseId(customerId);
++      if (!cid) return [];
++      const lim = pagingInt(limit, "limit", 20);
++      const { rows } = await pool.query(
++        `SELECT ${ORDER_COLS}
++           FROM orders
++          WHERE customer_id = $1
++          ORDER BY created_at DESC, id DESC
++          LIMIT $2`,
++        [cid, lim],
++      );
++      return hydrateOrders(pool, rows);
++    },
++
++    async updateOrderStatus(orderId, status) {
++      if (typeof status !== "string" || !(status in TRANSITIONS)) {
++        throw appError("INVALID_TRANSITION", `unknown status ${status}`);
++      }
++      const oid = parseId(orderId);
++      if (!oid) throw appError("NOT_FOUND", "order not found");
++
++      return tx(async (client) => {
++        const { rows } = await client.query("SELECT status FROM orders WHERE id = $1 FOR UPDATE", [oid]);
++        if (rows.length === 0) throw appError("NOT_FOUND", "order not found");
++        const current = rows[0].status;
++        if (!TRANSITIONS[current].has(status)) {
++          throw appError("INVALID_TRANSITION", `cannot move order from ${current} to ${status}`);
++        }
++
++        if (status === "cancelled") {
++          // Lock affected products in id order (same order as placeOrder), then restock.
++          await client.query(
++            `SELECT 1 FROM products
++              WHERE id IN (SELECT product_id FROM order_items WHERE order_id = $1)
++              ORDER BY id
++                FOR UPDATE`,
++            [oid],
++          );
++          await client.query(
++            `UPDATE products p
++                SET stock = p.stock + s.qty
++               FROM (SELECT product_id, sum(qty)::int AS qty
++                       FROM order_items
++                      WHERE order_id = $1
++                      GROUP BY product_id) s
++              WHERE p.id = s.product_id`,
++            [oid],
++          );
++        }
++
++        await client.query("UPDATE orders SET status = $2 WHERE id = $1", [oid, status]);
++        return fetchOrder(client, oid);
++      });
++    },
++
++    // ------------------------------------------------------------- reviews
++
++    async addReview({ productId, customerId, rating, body = "" } = {}) {
++      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
++        throw appError("VALIDATION", "rating must be an integer between 1 and 5");
++      }
++      if (body === null || body === undefined) body = "";
++      if (typeof body !== "string") throw appError("VALIDATION", "body must be a string");
++      const pid = parseId(productId);
++      const cid = parseId(customerId);
++      if (!pid) throw appError("NOT_FOUND", "product not found");
++      if (!cid) throw appError("NOT_FOUND", "customer not found");
++
++      return tx(async (client) => {
++        const prod = await client.query("SELECT 1 FROM products WHERE id = $1", [pid]);
++        if (prod.rowCount === 0) throw appError("NOT_FOUND", "product not found");
++        const cust = await client.query("SELECT 1 FROM customers WHERE id = $1", [cid]);
++        if (cust.rowCount === 0) throw appError("NOT_FOUND", "customer not found");
++
++        // Lock a qualifying order so it cannot be cancelled while the review is written.
++        const purchased = await client.query(
++          `SELECT 1
++             FROM orders o
++            WHERE o.customer_id = $1
++              AND o.status <> 'cancelled'
++              AND EXISTS (SELECT 1 FROM order_items oi
++                           WHERE oi.order_id = o.id AND oi.product_id = $2)
++            LIMIT 1
++              FOR SHARE OF o`,
++          [cid, pid],
++        );
++        if (purchased.rowCount === 0) {
++          throw appError("NOT_PURCHASED", "customer has not purchased this product");
++        }
++
++        const { rows } = await client.query(
++          `INSERT INTO reviews (product_id, customer_id, rating, body)
++           VALUES ($1, $2, $3, $4)
++           RETURNING ${REVIEW_COLS}`,
++          [pid, cid, rating, body],
++        );
++        return toReview(rows[0]);
++      }).catch((err) => {
++        throw mapPgError(err, "customer has already reviewed this product");
++      });
++    },
++
++    async getProductWithReviews(productId) {
++      const pid = parseId(productId);
++      if (!pid) return null;
++      const product = await fetchProduct(pool, pid);
++      if (!product) return null;
++      const [agg, latest] = await Promise.all([
++        pool.query(
++          `SELECT count(*)::int AS review_count, round(avg(rating), 2)::float8 AS avg_rating
++             FROM reviews WHERE product_id = $1`,
++          [pid],
++        ),
++        pool.query(
++          `SELECT ${REVIEW_COLS}
++             FROM reviews
++            WHERE product_id = $1
++            ORDER BY created_at DESC, id DESC
++            LIMIT 5`,
++          [pid],
++        ),
++      ]);
++      return {
++        product,
++        reviewCount: agg.rows[0].review_count,
++        avgRating: agg.rows[0].avg_rating,
++        latestReviews: latest.rows.map(toReview),
++      };
++    },
++
++    // ------------------------------------------------------------- reports
++
++    async topProductsByRevenue({ since, limit } = {}) {
++      const sinceDate = since instanceof Date ? since : new Date(since);
++      if (Number.isNaN(sinceDate.getTime())) throw appError("VALIDATION", "since must be a valid date");
++      const lim = pagingInt(limit, "limit", 5);
++      const { rows } = await pool.query(
++        `SELECT s.product_id, p.name, s.units_sold, s.revenue_cents
++           FROM (SELECT oi.product_id,
++                        sum(oi.qty)::bigint                  AS units_sold,
++                        sum(oi.qty::bigint * oi.price_cents) AS revenue_cents
++                   FROM orders o
++                   JOIN order_items oi ON oi.order_id = o.id
++                  WHERE o.created_at >= $1
++                    AND o.status <> 'cancelled'
++                  GROUP BY oi.product_id) s
++           JOIN products p ON p.id = s.product_id
++          ORDER BY s.revenue_cents DESC, s.product_id
++          LIMIT $2`,
++        [sinceDate, lim],
++      );
++      return rows.map((r) => ({
++        productId: String(r.product_id),
++        name: r.name,
++        unitsSold: Number(r.units_sold),
++        revenueCents: Number(r.revenue_cents),
++      }));
++    },
++  };
+ }
+diff --git a/src/schema.mjs b/src/schema.mjs
+new file mode 100644
+index 0000000..df0321b
+--- /dev/null
++++ b/src/schema.mjs
+@@ -0,0 +1,69 @@
++// Schema DDL for the storefront. Every statement is idempotent.
++export const SCHEMA_STATEMENTS = [
++  `CREATE TABLE IF NOT EXISTS customers (
++     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++     email       text        NOT NULL,
++     name        text        NOT NULL,
++     created_at  timestamptz NOT NULL DEFAULT now(),
++     CONSTRAINT customers_email_lowercase CHECK (email = lower(email)),
++     CONSTRAINT customers_email_key UNIQUE (email)
++   )`,
++
++  `CREATE TABLE IF NOT EXISTS products (
++     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++     sku          text    NOT NULL,
++     name         text    NOT NULL,
++     price_cents  integer NOT NULL,
++     stock        integer NOT NULL,
++     tags         text[]  NOT NULL DEFAULT '{}',
++     CONSTRAINT products_sku_key UNIQUE (sku),
++     CONSTRAINT products_price_nonneg CHECK (price_cents >= 0),
++     CONSTRAINT products_stock_nonneg CHECK (stock >= 0)
++   )`,
++  `CREATE INDEX IF NOT EXISTS products_name_id_idx ON products (name, id)`,
++  `CREATE INDEX IF NOT EXISTS products_price_idx ON products (price_cents)`,
++  `CREATE INDEX IF NOT EXISTS products_tags_gin_idx ON products USING gin (tags)`,
++
++  `CREATE TABLE IF NOT EXISTS orders (
++     id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++     customer_id          bigint      NOT NULL REFERENCES customers (id),
++     status               text        NOT NULL DEFAULT 'placed',
++     ship_line1           text        NOT NULL,
++     ship_city            text        NOT NULL,
++     ship_postal_code     text        NOT NULL,
++     ship_country         text        NOT NULL,
++     created_at           timestamptz NOT NULL DEFAULT clock_timestamp(),
++     CONSTRAINT orders_status_valid
++       CHECK (status IN ('placed', 'paid', 'shipped', 'delivered', 'cancelled'))
++   )`,
++  `CREATE INDEX IF NOT EXISTS orders_customer_created_idx
++     ON orders (customer_id, created_at DESC, id DESC)`,
++  `CREATE INDEX IF NOT EXISTS orders_created_idx ON orders (created_at)`,
++
++  `CREATE TABLE IF NOT EXISTS order_items (
++     order_id     bigint  NOT NULL REFERENCES orders (id) ON DELETE CASCADE,
++     line_no      integer NOT NULL,
++     product_id   bigint  NOT NULL REFERENCES products (id),
++     name         text    NOT NULL,
++     price_cents  integer NOT NULL,
++     qty          integer NOT NULL,
++     PRIMARY KEY (order_id, line_no),
++     CONSTRAINT order_items_price_nonneg CHECK (price_cents >= 0),
++     CONSTRAINT order_items_qty_positive CHECK (qty > 0)
++   )`,
++  `CREATE INDEX IF NOT EXISTS order_items_product_idx ON order_items (product_id)`,
++
++  `CREATE TABLE IF NOT EXISTS reviews (
++     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++     product_id   bigint      NOT NULL REFERENCES products (id),
++     customer_id  bigint      NOT NULL REFERENCES customers (id),
++     rating       smallint    NOT NULL,
++     body         text        NOT NULL DEFAULT '',
++     created_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
++     CONSTRAINT reviews_rating_range CHECK (rating BETWEEN 1 AND 5),
++     CONSTRAINT reviews_one_per_customer UNIQUE (product_id, customer_id)
++   )`,
++  `CREATE INDEX IF NOT EXISTS reviews_product_created_idx
++     ON reviews (product_id, created_at DESC, id DESC)`,
++  `CREATE INDEX IF NOT EXISTS reviews_customer_idx ON reviews (customer_id)`,
++];

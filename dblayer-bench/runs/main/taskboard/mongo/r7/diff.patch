@@ -1,0 +1,621 @@
+diff --git a/src/repo.mjs b/src/repo.mjs
+index 6aa0ebc..104bb5f 100644
+--- a/src/repo.mjs
++++ b/src/repo.mjs
+@@ -1,4 +1,557 @@
+-// Implement the repository described in SPEC.md.
++// Taskboard repository on MongoDB.
++//
++// Data model (normalized where data is shared/mutable, embedded where it is owned):
++//   users        { _id, email (lower-cased, unique), name, createdAt }
++//   workspaces   { _id, name, createdAt }
++//   memberships  { _id, workspaceId, userId, role, createdAt }      unique (workspaceId, userId)
++//   projects     { _id, workspaceId, name, taskCount, createdAt }  unique (workspaceId, name)
++//   labels       { _id, workspaceId, name }                         unique (workspaceId, name)
++//   tasks        { _id, workspaceId, projectId, title, description, status, dueDate,
++//                  assigneeIds: [userId], labelIds: [labelId], createdBy, commentCount, createdAt }
++//   comments     { _id, taskId, projectId, authorId, body, createdAt }
++//
++// User names are never copied into other documents; they are resolved with $lookup at read time,
++// so a rename is a single-document write and is immediately visible everywhere.
++// Multi-document writes run inside transactions. Writers that depend on a parent document
++// "touch" it inside the transaction (e.g. $inc a counter) so they conflict with a concurrent
++// cascade delete instead of leaving orphans.
++import { ObjectId } from "mongodb";
++import { schemas } from "./schema.mjs";
++
++const ROLES = new Set(["admin", "member"]);
++const STATUSES = new Set(["todo", "in_progress", "done"]);
++
++function fail(code, message) {
++  const err = new Error(message);
++  err.code = code;
++  return err;
++}
++
++const isDuplicateKey = (err) => err && (err.code === 11000 || err.code === 11001);
++
++/** Parses a string id; returns null when it cannot be a valid id (=> treated as not found). */
++function oid(id) {
++  if (id instanceof ObjectId) return id;
++  if (typeof id !== "string" || !ObjectId.isValid(id) || id.length !== 24) return null;
++  return new ObjectId(id);
++}
++
++function requireText(value, field) {
++  if (typeof value !== "string" || value.trim() === "") {
++    throw fail("VALIDATION", `${field} must be a non-empty string`);
++  }
++  return value.trim();
++}
++
++function optionalDate(value, field) {
++  if (value === null || value === undefined) return null;
++  if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
++    throw fail("VALIDATION", `${field} must be a Date or null`);
++  }
++  return value;
++}
++
++function normalizeLabels(labels) {
++  if (!Array.isArray(labels)) throw fail("VALIDATION", "labels must be an array");
++  return [...new Set(labels.map((l) => requireText(l, "label")))];
++}
++
++function normalizeIdList(ids, field) {
++  if (!Array.isArray(ids)) throw fail("VALIDATION", `${field} must be an array`);
++  const unique = [...new Set(ids.map(String))];
++  return unique.map((s) => {
++    const id = oid(s);
++    if (!id) throw fail("FORBIDDEN", `${field}: ${s} is not a workspace member`);
++    return id;
++  });
++}
++
++const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
++
++const TXN_OPTIONS = {
++  readConcern: { level: "snapshot" },
++  writeConcern: { w: "majority" },
++  readPreference: "primary",
++};
++
+ export async function createRepo(conn) {
+-  throw new Error("not implemented");
++  const { client, db } = conn;
++  const users = db.collection("users");
++  const workspaces = db.collection("workspaces");
++  const memberships = db.collection("memberships");
++  const projects = db.collection("projects");
++  const labels = db.collection("labels");
++  const tasks = db.collection("tasks");
++  const comments = db.collection("comments");
++
++  async function inTransaction(fn) {
++    const session = client.startSession();
++    try {
++      let result;
++      await session.withTransaction(async (s) => {
++        result = await fn(s);
++      }, TXN_OPTIONS);
++      return result;
++    } finally {
++      await session.endSession();
++    }
++  }
++
++  /** Throws FORBIDDEN unless every user id is a member of the workspace. */
++  async function assertMembers(workspaceId, userIds, session, what) {
++    if (userIds.length === 0) return;
++    const count = await memberships.countDocuments(
++      { workspaceId, userId: { $in: userIds } },
++      { session },
++    );
++    if (count !== userIds.length) throw fail("FORBIDDEN", `${what} must be workspace members`);
++  }
++
++  /** Resolves label names to ids within a workspace, creating missing labels. */
++  async function resolveLabels(workspaceId, names, session) {
++    if (names.length === 0) return [];
++    await labels.bulkWrite(
++      names.map((name) => ({
++        updateOne: {
++          filter: { workspaceId, name },
++          update: { $setOnInsert: { workspaceId, name, createdAt: new Date() } },
++          upsert: true,
++        },
++      })),
++      { session, ordered: false },
++    );
++    const docs = await labels
++      .find({ workspaceId, name: { $in: names } }, { session, projection: { _id: 1 } })
++      .toArray();
++    return docs.map((d) => d._id);
++  }
++
++  // Aggregation stages turning task documents into the public task shape (minus final mapping).
++  const taskViewStages = [
++    {
++      $lookup: {
++        from: "users",
++        localField: "assigneeIds",
++        foreignField: "_id",
++        pipeline: [{ $project: { name: 1 } }],
++        as: "assigneeDocs",
++      },
++    },
++    {
++      $lookup: {
++        from: "labels",
++        localField: "labelIds",
++        foreignField: "_id",
++        pipeline: [{ $project: { name: 1 } }],
++        as: "labelDocs",
++      },
++    },
++    {
++      $lookup: {
++        from: "comments",
++        localField: "_id",
++        foreignField: "taskId",
++        pipeline: [
++          { $sort: { createdAt: 1, _id: 1 } },
++          {
++            $lookup: {
++              from: "users",
++              localField: "authorId",
++              foreignField: "_id",
++              pipeline: [{ $project: { name: 1 } }],
++              as: "author",
++            },
++          },
++          {
++            $project: {
++              authorId: 1,
++              body: 1,
++              createdAt: 1,
++              authorName: { $first: "$author.name" },
++            },
++          },
++        ],
++        as: "commentDocs",
++      },
++    },
++  ];
++
++  function toTask(doc) {
++    return {
++      id: doc._id.toHexString(),
++      projectId: doc.projectId.toHexString(),
++      workspaceId: doc.workspaceId.toHexString(),
++      title: doc.title,
++      description: doc.description,
++      status: doc.status,
++      dueDate: doc.dueDate ?? null,
++      assignees: doc.assigneeDocs
++        .map((u) => ({ userId: u._id.toHexString(), name: u.name }))
++        .sort((a, b) => cmp(a.name, b.name) || cmp(a.userId, b.userId)),
++      labels: doc.labelDocs.map((l) => l.name).sort(cmp),
++      comments: doc.commentDocs.map(toComment),
++      createdBy: doc.createdBy.toHexString(),
++      createdAt: doc.createdAt,
++    };
++  }
++
++  function toComment(c) {
++    return {
++      id: c._id.toHexString(),
++      authorId: c.authorId.toHexString(),
++      authorName: c.authorName ?? null,
++      body: c.body,
++      createdAt: c.createdAt,
++    };
++  }
++
++  async function loadTask(taskId) {
++    const [doc] = await tasks.aggregate([{ $match: { _id: taskId } }, ...taskViewStages]).toArray();
++    return doc ? toTask(doc) : null;
++  }
++
++  async function ensureCollection(name, validator) {
++    try {
++      await db.createCollection(name, { validator, validationLevel: "strict", validationAction: "error" });
++    } catch (err) {
++      if (err.code !== 48 /* NamespaceExists */) throw err;
++      await db.command({ collMod: name, validator, validationLevel: "strict", validationAction: "error" });
++    }
++  }
++
++  return {
++    async init() {
++      for (const [name, validator] of Object.entries(schemas)) {
++        await ensureCollection(name, validator);
++      }
++      await Promise.all([
++        users.createIndex({ email: 1 }, { unique: true, name: "uniq_email" }),
++        memberships.createIndex({ workspaceId: 1, userId: 1 }, { unique: true, name: "uniq_ws_user" }),
++        memberships.createIndex({ userId: 1 }, { name: "by_user" }),
++        projects.createIndex({ workspaceId: 1, name: 1 }, { unique: true, name: "uniq_ws_name" }),
++        labels.createIndex({ workspaceId: 1, name: 1 }, { unique: true, name: "uniq_ws_name" }),
++        tasks.createIndex({ projectId: 1 }, { name: "by_project" }),
++        tasks.createIndex({ workspaceId: 1, dueDate: 1, _id: 1 }, { name: "by_ws_due" }),
++        tasks.createIndex({ workspaceId: 1, assigneeIds: 1, status: 1 }, { name: "by_ws_assignee" }),
++        tasks.createIndex({ workspaceId: 1, labelIds: 1 }, { name: "by_ws_label" }),
++        comments.createIndex({ taskId: 1, createdAt: 1, _id: 1 }, { name: "by_task_time" }),
++        comments.createIndex({ projectId: 1 }, { name: "by_project" }),
++      ]);
++    },
++
++    async createUser({ email, name }) {
++      const doc = {
++        _id: new ObjectId(),
++        email: requireText(email, "email").toLowerCase(),
++        name: requireText(name, "name"),
++        createdAt: new Date(),
++      };
++      try {
++        await users.insertOne(doc);
++      } catch (err) {
++        if (isDuplicateKey(err)) throw fail("DUPLICATE", `email already in use: ${doc.email}`);
++        throw err;
++      }
++      return { id: doc._id.toHexString(), email: doc.email, name: doc.name };
++    },
++
++    async renameUser(userId, name) {
++      const newName = requireText(name, "name");
++      const _id = oid(userId);
++      const res = _id ? await users.updateOne({ _id }, { $set: { name: newName } }) : { matchedCount: 0 };
++      if (res.matchedCount === 0) throw fail("NOT_FOUND", "user not found");
++      return { id: _id.toHexString(), name: newName };
++    },
++
++    async createWorkspace({ name, ownerId }) {
++      const wsName = requireText(name, "name");
++      const owner = oid(ownerId);
++      if (!owner) throw fail("NOT_FOUND", "owner not found");
++      return inTransaction(async (session) => {
++        if (!(await users.findOne({ _id: owner }, { session, projection: { _id: 1 } }))) {
++          throw fail("NOT_FOUND", "owner not found");
++        }
++        const now = new Date();
++        const ws = { _id: new ObjectId(), name: wsName, createdAt: now };
++        await workspaces.insertOne(ws, { session });
++        await memberships.insertOne(
++          { workspaceId: ws._id, userId: owner, role: "admin", createdAt: now },
++          { session },
++        );
++        return { id: ws._id.toHexString(), name: ws.name };
++      });
++    },
++
++    async addMember(workspaceId, userId, role) {
++      if (!ROLES.has(role)) throw fail("VALIDATION", `invalid role: ${role}`);
++      const wsId = oid(workspaceId);
++      const uId = oid(userId);
++      const [ws, user] = await Promise.all([
++        wsId ? workspaces.findOne({ _id: wsId }, { projection: { _id: 1 } }) : null,
++        uId ? users.findOne({ _id: uId }, { projection: { _id: 1 } }) : null,
++      ]);
++      if (!ws) throw fail("NOT_FOUND", "workspace not found");
++      if (!user) throw fail("NOT_FOUND", "user not found");
++      try {
++        await memberships.insertOne({ workspaceId: wsId, userId: uId, role, createdAt: new Date() });
++      } catch (err) {
++        if (isDuplicateKey(err)) throw fail("DUPLICATE", "user is already a member");
++        throw err;
++      }
++      return { workspaceId: wsId.toHexString(), userId: uId.toHexString(), role };
++    },
++
++    async listMembers(workspaceId) {
++      const wsId = oid(workspaceId);
++      if (!wsId) return [];
++      const rows = await memberships
++        .aggregate([
++          { $match: { workspaceId: wsId } },
++          {
++            $lookup: {
++              from: "users",
++              localField: "userId",
++              foreignField: "_id",
++              pipeline: [{ $project: { name: 1 } }],
++              as: "user",
++            },
++          },
++          { $unwind: "$user" },
++          { $project: { _id: 0, userId: 1, role: 1, name: "$user.name" } },
++          { $sort: { name: 1, userId: 1 } },
++        ])
++        .toArray();
++      return rows.map((r) => ({ userId: r.userId.toHexString(), name: r.name, role: r.role }));
++    },
++
++    async createProject(workspaceId, name) {
++      const projName = requireText(name, "name");
++      const wsId = oid(workspaceId);
++      if (!wsId || !(await workspaces.findOne({ _id: wsId }, { projection: { _id: 1 } }))) {
++        throw fail("NOT_FOUND", "workspace not found");
++      }
++      const doc = { _id: new ObjectId(), workspaceId: wsId, name: projName, taskCount: 0, createdAt: new Date() };
++      try {
++        await projects.insertOne(doc);
++      } catch (err) {
++        if (isDuplicateKey(err)) throw fail("DUPLICATE", `project name already used: ${projName}`);
++        throw err;
++      }
++      return { id: doc._id.toHexString(), workspaceId: wsId.toHexString(), name: doc.name };
++    },
++
++    async createTask({
++      projectId,
++      title,
++      description = "",
++      assigneeIds = [],
++      labels: labelNames = [],
++      dueDate = null,
++      createdBy,
++    }) {
++      const cleanTitle = requireText(title, "title");
++      if (typeof description !== "string") throw fail("VALIDATION", "description must be a string");
++      const due = optionalDate(dueDate, "dueDate");
++      const names = normalizeLabels(labelNames);
++      const assignees = normalizeIdList(assigneeIds, "assigneeIds");
++      const projId = oid(projectId);
++      if (!projId) throw fail("NOT_FOUND", "project not found");
++      const creator = oid(createdBy);
++      if (!creator) throw fail("FORBIDDEN", "creator must be a workspace member");
++
++      const taskId = await inTransaction(async (session) => {
++        // Touching the project serializes against a concurrent deleteProject.
++        const project = await projects.findOneAndUpdate(
++          { _id: projId },
++          { $inc: { taskCount: 1 } },
++          { session, projection: { workspaceId: 1 } },
++        );
++        if (!project) throw fail("NOT_FOUND", "project not found");
++        const wsId = project.workspaceId;
++        await assertMembers(wsId, [creator], session, "creator");
++        await assertMembers(wsId, assignees, session, "assignees");
++        const labelIds = await resolveLabels(wsId, names, session);
++        const doc = {
++          _id: new ObjectId(),
++          workspaceId: wsId,
++          projectId: projId,
++          title: cleanTitle,
++          description,
++          status: "todo",
++          dueDate: due,
++          assigneeIds: assignees,
++          labelIds,
++          createdBy: creator,
++          commentCount: 0,
++          createdAt: new Date(),
++        };
++        await tasks.insertOne(doc, { session });
++        return doc._id;
++      });
++      return loadTask(taskId);
++    },
++
++    async getTask(taskId) {
++      const _id = oid(taskId);
++      return _id ? loadTask(_id) : null;
++    },
++
++    async updateTask(taskId, patch = {}) {
++      const _id = oid(taskId);
++      if (!_id) throw fail("NOT_FOUND", "task not found");
++      const set = {};
++      if (patch.title !== undefined) set.title = requireText(patch.title, "title");
++      if (patch.description !== undefined) {
++        if (typeof patch.description !== "string") throw fail("VALIDATION", "description must be a string");
++        set.description = patch.description;
++      }
++      if (patch.dueDate !== undefined) set.dueDate = optionalDate(patch.dueDate, "dueDate");
++      if (patch.status !== undefined) {
++        if (!STATUSES.has(patch.status)) throw fail("VALIDATION", `invalid status: ${patch.status}`);
++        set.status = patch.status;
++      }
++      const assignees = patch.assigneeIds !== undefined ? normalizeIdList(patch.assigneeIds, "assigneeIds") : null;
++      const names = patch.labels !== undefined ? normalizeLabels(patch.labels) : null;
++
++      await inTransaction(async (session) => {
++        const task = await tasks.findOne({ _id }, { session, projection: { workspaceId: 1 } });
++        if (!task) throw fail("NOT_FOUND", "task not found");
++        const update = { ...set };
++        if (assignees) {
++          await assertMembers(task.workspaceId, assignees, session, "assignees");
++          update.assigneeIds = assignees;
++        }
++        if (names) update.labelIds = await resolveLabels(task.workspaceId, names, session);
++        if (Object.keys(update).length === 0) return;
++        const res = await tasks.updateOne({ _id }, { $set: update }, { session });
++        if (res.matchedCount === 0) throw fail("NOT_FOUND", "task not found");
++      });
++      return loadTask(_id);
++    },
++
++    async addComment(taskId, authorId, body) {
++      const text = requireText(body, "body");
++      const tId = oid(taskId);
++      if (!tId) throw fail("NOT_FOUND", "task not found");
++      const author = oid(authorId);
++      if (!author) throw fail("FORBIDDEN", "author must be a workspace member");
++
++      const comment = await inTransaction(async (session) => {
++        // Touching the task serializes against a concurrent cascade delete.
++        const task = await tasks.findOneAndUpdate(
++          { _id: tId },
++          { $inc: { commentCount: 1 } },
++          { session, projection: { workspaceId: 1, projectId: 1 } },
++        );
++        if (!task) throw fail("NOT_FOUND", "task not found");
++        await assertMembers(task.workspaceId, [author], session, "author");
++        const user = await users.findOne({ _id: author }, { session, projection: { name: 1 } });
++        const doc = {
++          _id: new ObjectId(),
++          taskId: tId,
++          projectId: task.projectId,
++          authorId: author,
++          body: text,
++          createdAt: new Date(),
++        };
++        await comments.insertOne(doc, { session });
++        return { ...doc, authorName: user?.name ?? null };
++      });
++      return toComment(comment);
++    },
++
++    async searchTasks({ workspaceId, assigneeId, label, status, dueBefore, limit = 50 } = {}) {
++      const wsId = oid(workspaceId);
++      if (!wsId) return [];
++      if (!Number.isInteger(limit) || limit < 1) throw fail("VALIDATION", "limit must be a positive integer");
++      const match = { workspaceId: wsId };
++      if (assigneeId !== undefined && assigneeId !== null) {
++        const uId = oid(assigneeId);
++        if (!uId) return [];
++        match.assigneeIds = uId;
++      }
++      if (label !== undefined && label !== null) {
++        const l = await labels.findOne({ workspaceId: wsId, name: String(label).trim() }, { projection: { _id: 1 } });
++        if (!l) return [];
++        match.labelIds = l._id;
++      }
++      if (status !== undefined && status !== null) {
++        if (!STATUSES.has(status)) throw fail("VALIDATION", `invalid status: ${status}`);
++        match.status = status;
++      }
++      if (dueBefore !== undefined && dueBefore !== null) {
++        match.dueDate = { $lt: optionalDate(dueBefore, "dueBefore") }; // null never matches $lt
++      }
++      const docs = await tasks
++        .aggregate([
++          { $match: match },
++          { $addFields: { _noDue: { $cond: [{ $eq: [{ $ifNull: ["$dueDate", null] }, null] }, 1, 0] } } },
++          { $sort: { _noDue: 1, dueDate: 1, _id: 1 } },
++          { $limit: limit },
++          ...taskViewStages,
++        ])
++        .toArray();
++      return docs.map(toTask);
++    },
++
++    async workloadReport(workspaceId) {
++      const wsId = oid(workspaceId);
++      if (!wsId) return [];
++      const rows = await memberships
++        .aggregate([
++          { $match: { workspaceId: wsId } },
++          {
++            $lookup: {
++              from: "users",
++              localField: "userId",
++              foreignField: "_id",
++              pipeline: [{ $project: { name: 1 } }],
++              as: "user",
++            },
++          },
++          { $unwind: "$user" },
++          {
++            $lookup: {
++              from: "tasks",
++              localField: "userId",
++              foreignField: "assigneeIds",
++              pipeline: [
++                { $match: { workspaceId: wsId } },
++                {
++                  $group: {
++                    _id: null,
++                    open: { $sum: { $cond: [{ $in: ["$status", ["todo", "in_progress"]] }, 1, 0] } },
++                    done: { $sum: { $cond: [{ $eq: ["$status", "done"] }, 1, 0] } },
++                  },
++                },
++              ],
++              as: "counts",
++            },
++          },
++          {
++            $project: {
++              _id: 0,
++              userId: 1,
++              name: "$user.name",
++              open: { $ifNull: [{ $first: "$counts.open" }, 0] },
++              done: { $ifNull: [{ $first: "$counts.done" }, 0] },
++            },
++          },
++          { $sort: { open: -1, name: 1, userId: 1 } },
++        ])
++        .toArray();
++      return rows.map((r) => ({ userId: r.userId.toHexString(), name: r.name, open: r.open, done: r.done }));
++    },
++
++    async deleteProject(projectId) {
++      const _id = oid(projectId);
++      if (!_id) throw fail("NOT_FOUND", "project not found");
++      await inTransaction(async (session) => {
++        const res = await projects.deleteOne({ _id }, { session });
++        if (res.deletedCount === 0) throw fail("NOT_FOUND", "project not found");
++        await comments.deleteMany({ projectId: _id }, { session });
++        await tasks.deleteMany({ projectId: _id }, { session });
++      });
++    },
++  };
+ }
+diff --git a/src/schema.mjs b/src/schema.mjs
+new file mode 100644
+index 0000000..773cb92
+--- /dev/null
++++ b/src/schema.mjs
+@@ -0,0 +1,51 @@
++// $jsonSchema validators applied to every collection in init().
++const text = { bsonType: "string", minLength: 1 };
++const id = { bsonType: "objectId" };
++const date = { bsonType: "date" };
++
++const schema = (required, properties) => ({ $jsonSchema: { bsonType: "object", required, properties } });
++
++export const schemas = {
++  users: schema(["email", "name"], {
++    email: { bsonType: "string", minLength: 1, pattern: "^[^A-Z]*$" },
++    name: text,
++    createdAt: date,
++  }),
++  workspaces: schema(["name"], { name: text, createdAt: date }),
++  memberships: schema(["workspaceId", "userId", "role"], {
++    workspaceId: id,
++    userId: id,
++    role: { enum: ["admin", "member"] },
++    createdAt: date,
++  }),
++  projects: schema(["workspaceId", "name"], {
++    workspaceId: id,
++    name: text,
++    taskCount: { bsonType: ["int", "long"] },
++    createdAt: date,
++  }),
++  labels: schema(["workspaceId", "name"], { workspaceId: id, name: text, createdAt: date }),
++  tasks: schema(
++    ["workspaceId", "projectId", "title", "description", "status", "dueDate", "assigneeIds", "labelIds", "createdBy", "createdAt"],
++    {
++      workspaceId: id,
++      projectId: id,
++      title: text,
++      description: { bsonType: "string" },
++      status: { enum: ["todo", "in_progress", "done"] },
++      dueDate: { bsonType: ["date", "null"] },
++      assigneeIds: { bsonType: "array", items: id },
++      labelIds: { bsonType: "array", items: id },
++      createdBy: id,
++      commentCount: { bsonType: ["int", "long"] },
++      createdAt: date,
++    },
++  ),
++  comments: schema(["taskId", "projectId", "authorId", "body", "createdAt"], {
++    taskId: id,
++    projectId: id,
++    authorId: id,
++    body: text,
++    createdAt: date,
++  }),
++};

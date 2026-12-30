@@ -1,0 +1,581 @@
+diff --git a/src/repo.mjs b/src/repo.mjs
+index 6aa0ebc..5726d6b 100644
+--- a/src/repo.mjs
++++ b/src/repo.mjs
+@@ -1,4 +1,461 @@
+-// Implement the repository described in SPEC.md.
++// Taskboard repository (PostgreSQL, `pg` driver). See SPEC.md.
++import { SCHEMA_SQL } from "./schema.mjs";
++
++const STATUSES = new Set(["todo", "in_progress", "done"]);
++const ROLES = new Set(["admin", "member"]);
++const INIT_LOCK_KEY = 0x7a5b0a4d; // advisory lock serialising concurrent init() calls
++
++function appError(code, message) {
++  const err = new Error(message);
++  err.code = code;
++  return err;
++}
++
++// Maps PostgreSQL errors that escape explicit checks onto the spec's error codes.
++function mapPgError(err) {
++  if (!err || typeof err.code !== "string" || err.code.length !== 5) return err;
++  switch (err.code) {
++    case "23505":
++      return appError("DUPLICATE", err.detail || err.message);
++    case "23503":
++      if (/_member_fk$/.test(err.constraint || "")) return appError("FORBIDDEN", "user is not a workspace member");
++      return appError("NOT_FOUND", err.detail || err.message);
++    case "23514":
++    case "23502":
++    case "22P02":
++    case "22007":
++    case "22008":
++      return appError("VALIDATION", err.message);
++    default:
++      return err;
++  }
++}
++
++// IDs are bigint identity values exposed as decimal strings. Anything else cannot exist.
++function parseId(id) {
++  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return String(id);
++  if (typeof id !== "string" || !/^[1-9]\d{0,17}$/.test(id)) return null;
++  return id;
++}
++
++function requireNonEmptyString(value, field) {
++  if (typeof value !== "string" || value.trim() === "") throw appError("VALIDATION", `${field} must be a non-empty string`);
++  return value;
++}
++
++function parseDueDate(value) {
++  if (value === null || value === undefined) return null;
++  const date = value instanceof Date ? value : new Date(value);
++  if (Number.isNaN(date.getTime())) throw appError("VALIDATION", "dueDate must be a valid date");
++  return date;
++}
++
++function parseStatus(status) {
++  if (!STATUSES.has(status)) throw appError("VALIDATION", `status must be one of ${[...STATUSES].join(", ")}`);
++  return status;
++}
++
++// Returns de-duplicated parsed ids, or throws FORBIDDEN for ids that cannot belong to a member.
++function parseAssigneeIds(assigneeIds) {
++  if (!Array.isArray(assigneeIds)) throw appError("VALIDATION", "assigneeIds must be an array");
++  const ids = new Set();
++  for (const raw of assigneeIds) {
++    const id = parseId(raw);
++    if (!id) throw appError("FORBIDDEN", "assignee is not a workspace member");
++    ids.add(id);
++  }
++  return [...ids];
++}
++
++function parseLabels(labels) {
++  if (!Array.isArray(labels)) throw appError("VALIDATION", "labels must be an array");
++  const names = new Set();
++  for (const raw of labels) names.add(requireNonEmptyString(raw, "label").trim());
++  return [...names];
++}
++
++// Single-statement task hydration (consistent snapshot of the task and its children).
++const TASK_COLUMNS = `
++  t.id::text AS id,
++  t.project_id::text AS "projectId",
++  t.title,
++  t.description,
++  t.status,
++  t.due_date AS "dueDate",
++  t.created_at AS "createdAt",
++  COALESCE((
++    SELECT json_agg(json_build_object('userId', u.id::text, 'name', u.name) ORDER BY u.name, u.id)
++    FROM task_assignees ta JOIN users u ON u.id = ta.user_id
++    WHERE ta.task_id = t.id
++  ), '[]'::json) AS assignees,
++  COALESCE((
++    SELECT json_agg(l.name ORDER BY l.name)
++    FROM task_labels tl JOIN labels l ON l.id = tl.label_id
++    WHERE tl.task_id = t.id
++  ), '[]'::json) AS labels,
++  COALESCE((
++    SELECT json_agg(json_build_object(
++             'id', c.id::text,
++             'authorId', c.author_id::text,
++             'authorName', u.name,
++             'body', c.body,
++             'createdAtMs', floor(extract(epoch FROM c.created_at) * 1000)
++           ) ORDER BY c.created_at, c.id)
++    FROM comments c JOIN users u ON u.id = c.author_id
++    WHERE c.task_id = t.id
++  ), '[]'::json) AS comments`;
++
++function toTask(row) {
++  return {
++    id: row.id,
++    projectId: row.projectId,
++    title: row.title,
++    description: row.description,
++    status: row.status,
++    dueDate: row.dueDate,
++    assignees: row.assignees,
++    labels: row.labels,
++    comments: row.comments.map((c) => ({
++      id: c.id,
++      authorId: c.authorId,
++      authorName: c.authorName,
++      body: c.body,
++      createdAt: new Date(Number(c.createdAtMs)),
++    })),
++    createdAt: row.createdAt,
++  };
++}
++
+ export async function createRepo(conn) {
+-  throw new Error("not implemented");
++  const pool = conn.pool;
++
++  async function query(text, params) {
++    try {
++      return await pool.query(text, params);
++    } catch (err) {
++      throw mapPgError(err);
++    }
++  }
++
++  // Runs fn(client) inside a transaction; retries on deadlock / serialization failure.
++  async function tx(fn, attempts = 3) {
++    for (let attempt = 1; ; attempt++) {
++      const client = await pool.connect();
++      try {
++        await client.query("BEGIN");
++        const result = await fn(client);
++        await client.query("COMMIT");
++        return result;
++      } catch (err) {
++        await client.query("ROLLBACK").catch(() => {});
++        if ((err.code === "40P01" || err.code === "40001") && attempt < attempts) continue;
++        throw mapPgError(err);
++      } finally {
++        client.release();
++      }
++    }
++  }
++
++  async function fetchTask(db, taskId) {
++    const { rows } = await db.query(`SELECT ${TASK_COLUMNS} FROM tasks t WHERE t.id = $1`, [taskId]);
++    return rows.length ? toTask(rows[0]) : null;
++  }
++
++  // Locks the membership rows (KEY SHARE) so they cannot vanish before commit.
++  async function assertMembers(client, workspaceId, userIds, what) {
++    if (userIds.length === 0) return;
++    const { rows } = await client.query(
++      `SELECT user_id::text AS id FROM workspace_members
++        WHERE workspace_id = $1 AND user_id = ANY($2::bigint[])
++        FOR KEY SHARE`,
++      [workspaceId, userIds],
++    );
++    if (rows.length !== userIds.length) throw appError("FORBIDDEN", `${what} is not a member of the workspace`);
++  }
++
++  async function setAssignees(client, taskId, workspaceId, userIds) {
++    await client.query(`DELETE FROM task_assignees WHERE task_id = $1`, [taskId]);
++    if (userIds.length === 0) return;
++    await client.query(
++      `INSERT INTO task_assignees (task_id, workspace_id, user_id)
++       SELECT $1, $2, u FROM unnest($3::bigint[]) AS u`,
++      [taskId, workspaceId, userIds],
++    );
++  }
++
++  async function setLabels(client, taskId, workspaceId, names) {
++    await client.query(`DELETE FROM task_labels WHERE task_id = $1`, [taskId]);
++    if (names.length === 0) return;
++    // Create missing labels (race-safe), then link all of them.
++    await client.query(
++      `INSERT INTO labels (workspace_id, name)
++       SELECT $1, n FROM unnest($2::text[]) AS n
++       ON CONFLICT (workspace_id, name) DO NOTHING`,
++      [workspaceId, names],
++    );
++    await client.query(
++      `INSERT INTO task_labels (task_id, workspace_id, label_id)
++       SELECT $1, $2, l.id FROM labels l
++        WHERE l.workspace_id = $2 AND l.name = ANY($3::text[])`,
++      [taskId, workspaceId, names],
++    );
++  }
++
++  return {
++    async init() {
++      await tx(async (client) => {
++        await client.query(`SELECT pg_advisory_xact_lock($1)`, [INIT_LOCK_KEY]);
++        await client.query(SCHEMA_SQL);
++      });
++    },
++
++    async createUser({ email, name } = {}) {
++      requireNonEmptyString(email, "email");
++      requireNonEmptyString(name, "name");
++      const normalized = email.trim().toLowerCase();
++      if (!normalized.includes("@")) throw appError("VALIDATION", "email is invalid");
++      const { rows } = await query(
++        `INSERT INTO users (email, name) VALUES ($1, $2)
++         RETURNING id::text AS id, email, name`,
++        [normalized, name],
++      );
++      return rows[0];
++    },
++
++    async renameUser(userId, name) {
++      requireNonEmptyString(name, "name");
++      const id = parseId(userId);
++      if (!id) throw appError("NOT_FOUND", "user not found");
++      const { rowCount } = await query(`UPDATE users SET name = $2 WHERE id = $1`, [id, name]);
++      if (rowCount === 0) throw appError("NOT_FOUND", "user not found");
++    },
++
++    async createWorkspace({ name, ownerId } = {}) {
++      requireNonEmptyString(name, "name");
++      const owner = parseId(ownerId);
++      if (!owner) throw appError("NOT_FOUND", "owner not found");
++      return tx(async (client) => {
++        const { rows: users } = await client.query(`SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, [owner]);
++        if (users.length === 0) throw appError("NOT_FOUND", "owner not found");
++        const { rows } = await client.query(
++          `INSERT INTO workspaces (name, owner_id) VALUES ($1, $2) RETURNING id::text AS id, name`,
++          [name, owner],
++        );
++        await client.query(
++          `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`,
++          [rows[0].id, owner],
++        );
++        return rows[0];
++      });
++    },
++
++    async addMember(workspaceId, userId, role) {
++      if (!ROLES.has(role)) throw appError("VALIDATION", "role must be admin or member");
++      const ws = parseId(workspaceId);
++      const user = parseId(userId);
++      if (!ws || !user) throw appError("NOT_FOUND", "workspace or user not found");
++      // FK violations → NOT_FOUND, PK violation → DUPLICATE (via mapPgError).
++      await query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3)`, [ws, user, role]);
++    },
++
++    async listMembers(workspaceId) {
++      const ws = parseId(workspaceId);
++      if (!ws) return [];
++      const { rows } = await query(
++        `SELECT m.user_id::text AS "userId", u.name, m.role
++           FROM workspace_members m JOIN users u ON u.id = m.user_id
++          WHERE m.workspace_id = $1
++          ORDER BY u.name, m.user_id`,
++        [ws],
++      );
++      return rows;
++    },
++
++    async createProject(workspaceId, name) {
++      requireNonEmptyString(name, "name");
++      const ws = parseId(workspaceId);
++      if (!ws) throw appError("NOT_FOUND", "workspace not found");
++      const { rows } = await query(
++        `INSERT INTO projects (workspace_id, name) VALUES ($1, $2)
++         RETURNING id::text AS id, workspace_id::text AS "workspaceId", name`,
++        [ws, name],
++      );
++      return rows[0];
++    },
++
++    async createTask({ projectId, title, description = "", assigneeIds = [], labels = [], dueDate = null, createdBy } = {}) {
++      requireNonEmptyString(title, "title");
++      if (typeof description !== "string") throw appError("VALIDATION", "description must be a string");
++      const due = parseDueDate(dueDate);
++      const labelNames = parseLabels(labels);
++      const project = parseId(projectId);
++      if (!project) throw appError("NOT_FOUND", "project not found");
++      const creator = parseId(createdBy);
++      if (!creator) throw appError("FORBIDDEN", "creator is not a workspace member");
++      const assignees = parseAssigneeIds(assigneeIds);
++
++      return tx(async (client) => {
++        const { rows: projects } = await client.query(
++          `SELECT workspace_id::text AS "workspaceId" FROM projects WHERE id = $1 FOR KEY SHARE`,
++          [project],
++        );
++        if (projects.length === 0) throw appError("NOT_FOUND", "project not found");
++        const { workspaceId } = projects[0];
++        await assertMembers(client, workspaceId, [creator], "creator");
++        await assertMembers(client, workspaceId, assignees, "assignee");
++
++        const { rows } = await client.query(
++          `INSERT INTO tasks (workspace_id, project_id, title, description, due_date, created_by)
++           VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text AS id`,
++          [workspaceId, project, title, description, due, creator],
++        );
++        const taskId = rows[0].id;
++        await setAssignees(client, taskId, workspaceId, assignees);
++        await setLabels(client, taskId, workspaceId, labelNames);
++        return fetchTask(client, taskId);
++      });
++    },
++
++    async getTask(taskId) {
++      const id = parseId(taskId);
++      if (!id) return null;
++      try {
++        return await fetchTask(pool, id);
++      } catch (err) {
++        throw mapPgError(err);
++      }
++    },
++
++    async updateTask(taskId, patch = {}) {
++      const { title, description, dueDate, status, assigneeIds, labels } = patch;
++      const sets = [];
++      const params = [];
++      const set = (column, value) => {
++        params.push(value);
++        sets.push(`${column} = $${params.length + 1}`);
++      };
++      if (title !== undefined) set("title", requireNonEmptyString(title, "title"));
++      if (description !== undefined) {
++        if (typeof description !== "string") throw appError("VALIDATION", "description must be a string");
++        set("description", description);
++      }
++      if (dueDate !== undefined) set("due_date", parseDueDate(dueDate));
++      if (status !== undefined) set("status", parseStatus(status));
++      const labelNames = labels !== undefined ? parseLabels(labels) : undefined;
++      const id = parseId(taskId);
++      if (!id) throw appError("NOT_FOUND", "task not found");
++      const assignees = assigneeIds !== undefined ? parseAssigneeIds(assigneeIds) : undefined;
++
++      return tx(async (client) => {
++        const { rows } = await client.query(
++          `SELECT workspace_id::text AS "workspaceId" FROM tasks WHERE id = $1 FOR UPDATE`,
++          [id],
++        );
++        if (rows.length === 0) throw appError("NOT_FOUND", "task not found");
++        const { workspaceId } = rows[0];
++
++        if (assignees !== undefined) await assertMembers(client, workspaceId, assignees, "assignee");
++        if (sets.length > 0 || assignees !== undefined || labelNames !== undefined) {
++          sets.push("updated_at = now()");
++          await client.query(`UPDATE tasks SET ${sets.join(", ")} WHERE id = $1`, [id, ...params]);
++        }
++        if (assignees !== undefined) await setAssignees(client, id, workspaceId, assignees);
++        if (labelNames !== undefined) await setLabels(client, id, workspaceId, labelNames);
++        return fetchTask(client, id);
++      });
++    },
++
++    async addComment(taskId, authorId, body) {
++      requireNonEmptyString(body, "body");
++      const task = parseId(taskId);
++      if (!task) throw appError("NOT_FOUND", "task not found");
++      const author = parseId(authorId);
++      if (!author) throw appError("FORBIDDEN", "author is not a workspace member");
++
++      return tx(async (client) => {
++        const { rows: tasks } = await client.query(
++          `SELECT workspace_id::text AS "workspaceId" FROM tasks WHERE id = $1 FOR KEY SHARE`,
++          [task],
++        );
++        if (tasks.length === 0) throw appError("NOT_FOUND", "task not found");
++        await assertMembers(client, tasks[0].workspaceId, [author], "author");
++        const { rows } = await client.query(
++          `WITH c AS (
++             INSERT INTO comments (task_id, author_id, body) VALUES ($1, $2, $3)
++             RETURNING id, author_id, body, created_at
++           )
++           SELECT c.id::text AS id, c.author_id::text AS "authorId", u.name AS "authorName",
++                  c.body, c.created_at AS "createdAt"
++             FROM c JOIN users u ON u.id = c.author_id`,
++          [task, author, body],
++        );
++        return rows[0];
++      });
++    },
++
++    async searchTasks({ workspaceId, assigneeId, label, status, dueBefore, limit = 50 } = {}) {
++      const ws = parseId(workspaceId);
++      if (!ws) return [];
++      if (!Number.isInteger(limit) || limit < 1) throw appError("VALIDATION", "limit must be a positive integer");
++      const params = [ws];
++      const where = ["t.workspace_id = $1"];
++      if (assigneeId !== undefined && assigneeId !== null) {
++        const user = parseId(assigneeId);
++        if (!user) return [];
++        params.push(user);
++        where.push(`EXISTS (SELECT 1 FROM task_assignees ta
++                             WHERE ta.task_id = t.id AND ta.workspace_id = t.workspace_id AND ta.user_id = $${params.length})`);
++      }
++      if (label !== undefined && label !== null) {
++        params.push(label);
++        where.push(`EXISTS (SELECT 1 FROM task_labels tl JOIN labels l ON l.id = tl.label_id
++                             WHERE tl.task_id = t.id AND l.workspace_id = t.workspace_id AND l.name = $${params.length})`);
++      }
++      if (status !== undefined && status !== null) {
++        params.push(parseStatus(status));
++        where.push(`t.status = $${params.length}`);
++      }
++      if (dueBefore !== undefined && dueBefore !== null) {
++        params.push(parseDueDate(dueBefore));
++        where.push(`t.due_date < $${params.length}`);
++      }
++      params.push(limit);
++      const { rows } = await query(
++        `SELECT ${TASK_COLUMNS}
++           FROM tasks t
++          WHERE ${where.join(" AND ")}
++          ORDER BY t.due_date ASC NULLS LAST, t.id
++          LIMIT $${params.length}`,
++        params,
++      );
++      return rows.map(toTask);
++    },
++
++    async workloadReport(workspaceId) {
++      const ws = parseId(workspaceId);
++      if (!ws) return [];
++      const { rows } = await query(
++        `SELECT m.user_id::text AS "userId", u.name,
++                count(t.id) FILTER (WHERE t.status IN ('todo', 'in_progress'))::int AS open,
++                count(t.id) FILTER (WHERE t.status = 'done')::int AS done
++           FROM workspace_members m
++           JOIN users u ON u.id = m.user_id
++           LEFT JOIN task_assignees ta ON ta.workspace_id = m.workspace_id AND ta.user_id = m.user_id
++           LEFT JOIN tasks t ON t.id = ta.task_id
++          WHERE m.workspace_id = $1
++          GROUP BY m.user_id, u.name
++          ORDER BY open DESC, u.name, m.user_id`,
++        [ws],
++      );
++      return rows;
++    },
++
++    async deleteProject(projectId) {
++      const id = parseId(projectId);
++      if (!id) throw appError("NOT_FOUND", "project not found");
++      // Single statement: FK cascades remove tasks, assignees, task labels and comments atomically.
++      const { rowCount } = await query(`DELETE FROM projects WHERE id = $1`, [id]);
++      if (rowCount === 0) throw appError("NOT_FOUND", "project not found");
++    },
++  };
+ }
+diff --git a/src/schema.mjs b/src/schema.mjs
+new file mode 100644
+index 0000000..7877e18
+--- /dev/null
++++ b/src/schema.mjs
+@@ -0,0 +1,107 @@
++// Schema for the taskboard app. Every statement is idempotent.
++//
++// Design notes:
++// - bigint identity keys (exposed to callers as strings).
++// - tasks carry a denormalised workspace_id, kept consistent with the project via a composite FK.
++//   That lets task_assignees reference workspace_members(workspace_id, user_id) and task_labels
++//   reference labels(id, workspace_id), so "assignees are members of the task's workspace" and
++//   "labels belong to the task's workspace" are enforced by the database itself.
++// - ON DELETE CASCADE from projects → tasks → assignees/labels/comments.
++export const SCHEMA_SQL = `
++CREATE TABLE IF NOT EXISTS users (
++  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++  email      text NOT NULL,
++  name       text NOT NULL,
++  created_at timestamptz NOT NULL DEFAULT now(),
++  CONSTRAINT users_email_lower CHECK (email = lower(email)),
++  CONSTRAINT users_email_key UNIQUE (email)
++);
++
++CREATE TABLE IF NOT EXISTS workspaces (
++  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++  name       text NOT NULL,
++  owner_id   bigint NOT NULL REFERENCES users (id),
++  created_at timestamptz NOT NULL DEFAULT now()
++);
++CREATE INDEX IF NOT EXISTS workspaces_owner_id_idx ON workspaces (owner_id);
++
++CREATE TABLE IF NOT EXISTS workspace_members (
++  workspace_id bigint NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
++  user_id      bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE,
++  role         text   NOT NULL CHECK (role IN ('admin', 'member')),
++  joined_at    timestamptz NOT NULL DEFAULT now(),
++  PRIMARY KEY (workspace_id, user_id)
++);
++CREATE INDEX IF NOT EXISTS workspace_members_user_id_idx ON workspace_members (user_id);
++
++CREATE TABLE IF NOT EXISTS projects (
++  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++  workspace_id bigint NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
++  name         text   NOT NULL,
++  created_at   timestamptz NOT NULL DEFAULT now(),
++  CONSTRAINT projects_workspace_name_key UNIQUE (workspace_id, name),
++  CONSTRAINT projects_id_workspace_key UNIQUE (id, workspace_id)
++);
++
++CREATE TABLE IF NOT EXISTS tasks (
++  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++  workspace_id bigint NOT NULL,
++  project_id   bigint NOT NULL,
++  title        text   NOT NULL CHECK (btrim(title) <> ''),
++  description  text   NOT NULL DEFAULT '',
++  status       text   NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'in_progress', 'done')),
++  due_date     timestamptz,
++  created_by   bigint NOT NULL REFERENCES users (id),
++  created_at   timestamptz NOT NULL DEFAULT now(),
++  updated_at   timestamptz NOT NULL DEFAULT now(),
++  CONSTRAINT tasks_project_fk FOREIGN KEY (project_id, workspace_id)
++    REFERENCES projects (id, workspace_id) ON DELETE CASCADE,
++  CONSTRAINT tasks_id_workspace_key UNIQUE (id, workspace_id)
++);
++CREATE INDEX IF NOT EXISTS tasks_project_id_idx ON tasks (project_id);
++-- Workspace-wide search, ordered by due date (nulls last) then id.
++CREATE INDEX IF NOT EXISTS tasks_workspace_due_idx ON tasks (workspace_id, due_date, id);
++CREATE INDEX IF NOT EXISTS tasks_created_by_idx ON tasks (created_by);
++
++CREATE TABLE IF NOT EXISTS task_assignees (
++  task_id      bigint NOT NULL,
++  workspace_id bigint NOT NULL,
++  user_id      bigint NOT NULL,
++  PRIMARY KEY (task_id, user_id),
++  CONSTRAINT task_assignees_task_fk FOREIGN KEY (task_id, workspace_id)
++    REFERENCES tasks (id, workspace_id) ON DELETE CASCADE,
++  CONSTRAINT task_assignees_member_fk FOREIGN KEY (workspace_id, user_id)
++    REFERENCES workspace_members (workspace_id, user_id) ON DELETE CASCADE
++);
++CREATE INDEX IF NOT EXISTS task_assignees_member_idx ON task_assignees (workspace_id, user_id);
++
++CREATE TABLE IF NOT EXISTS labels (
++  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++  workspace_id bigint NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
++  name         text   NOT NULL CHECK (btrim(name) <> ''),
++  CONSTRAINT labels_workspace_name_key UNIQUE (workspace_id, name),
++  CONSTRAINT labels_id_workspace_key UNIQUE (id, workspace_id)
++);
++
++CREATE TABLE IF NOT EXISTS task_labels (
++  task_id      bigint NOT NULL,
++  workspace_id bigint NOT NULL,
++  label_id     bigint NOT NULL,
++  PRIMARY KEY (task_id, label_id),
++  CONSTRAINT task_labels_task_fk FOREIGN KEY (task_id, workspace_id)
++    REFERENCES tasks (id, workspace_id) ON DELETE CASCADE,
++  CONSTRAINT task_labels_label_fk FOREIGN KEY (label_id, workspace_id)
++    REFERENCES labels (id, workspace_id) ON DELETE CASCADE
++);
++CREATE INDEX IF NOT EXISTS task_labels_label_idx ON task_labels (label_id, workspace_id);
++
++CREATE TABLE IF NOT EXISTS comments (
++  id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
++  task_id    bigint NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
++  author_id  bigint NOT NULL REFERENCES users (id),
++  body       text   NOT NULL,
++  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
++);
++CREATE INDEX IF NOT EXISTS comments_task_created_idx ON comments (task_id, created_at, id);
++CREATE INDEX IF NOT EXISTS comments_author_id_idx ON comments (author_id);
++`;

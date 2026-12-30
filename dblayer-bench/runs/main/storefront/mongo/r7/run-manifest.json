@@ -1,0 +1,132 @@
+{
+  "protocolVersion": "1.0.0",
+  "tag": "main",
+  "app": "storefront",
+  "lane": "mongo",
+  "repeat": 7,
+  "status": "pass",
+  "startedAt": "2026-12-30T15:05:47.757Z",
+  "finishedAt": "2026-12-30T15:07:13.383Z",
+  "harness": {
+    "claudeCodeVersion": "2.1.358 (Claude Code)",
+    "args": [
+      "-p",
+      "--bare",
+      "--append-system-prompt",
+      "Harness note: shell output redirection into files (cat > file, tee, etc.) is blocked. Create new files with the Edit tool (an empty old_string creates the file) and change files with Edit.",
+      "--model",
+      "claude-opus-5-5",
+      "--effort",
+      "high",
+      "--setting-sources",
+      "",
+      "--strict-mcp-config",
+      "--tools",
+      "Bash,Read,Edit,Write,Glob,Grep",
+      "--disable-slash-commands",
+      "--no-session-persistence",
+      "--permission-mode",
+      "dontAsk",
+      "--allowedTools",
+      "Read,Edit,Write,Glob,Grep,Bash(npm test:*),Bash(npm run test:*),Bash(node:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(grep:*),Bash(wc:*),Bash(git diff:*),Bash(git status:*)",
+      "--output-format",
+      "stream-json",
+      "--verbose"
+    ],
+    "model": "claude-opus-5-5",
+    "effort": "high",
+    "tools": "Bash,Read,Edit,Write,Glob,Grep",
+    "allowedTools": [
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "Bash(npm test:*)",
+      "Bash(npm run test:*)",
+      "Bash(node:*)",
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(grep:*)",
+      "Bash(wc:*)",
+      "Bash(git diff:*)",
+      "Bash(git status:*)"
+    ],
+    "permissionMode": "dontAsk",
+    "appendedSystemPrompt": "Harness note: shell output redirection into files (cat > file, tee, etc.) is blocked. Create new files with the Edit tool (an empty old_string creates the file) and change files with Edit."
+  },
+  "environment": {
+    "node": "v26.15.1",
+    "driver": {
+      "name": "mongodb",
+      "version": "7.3.0"
+    },
+    "dbName": "dlb_main_storefront_mongo_r7"
+  },
+  "agent": {
+    "exitCode": 0,
+    "timedOut": false,
+    "wallMs": 83430
+  },
+  "usage": {
+    "inputTokens": 14,
+    "cacheCreationTokens": 20235,
+    "cacheReadTokens": 58607,
+    "outputTokens": 10753,
+    "totalTokens": 89609,
+    "contextTokens": 78856,
+    "costUsd": 0.32801240000000004,
+    "apiCalls": 6,
+    "numTurns": 7,
+    "durationMs": 83217,
+    "durationApiMs": 80980,
+    "isError": false,
+    "stopReason": "success",
+    "byModel": {
+      "claude-opus-5-5": {
+        "inputTokens": 14,
+        "cacheCreationTokens": 20235,
+        "cacheReadTokens": 58607,
+        "outputTokens": 10753,
+        "costUsd": 0.32801240000000004
+      }
+    },
+    "perMessageCrossCheck": {
+      "inputTokens": 14,
+      "cacheCreationTokens": 20235,
+      "cacheReadTokens": 58607,
+      "outputTokens": 55
+    }
+  },
+  "usageError": null,
+  "tests": {
+    "exitCode": 0,
+    "tests": 9,
+    "pass": 9,
+    "fail": 0
+  },
+  "integrity": {
+    "tamperedProtectedFiles": [],
+    "wrongDriverImported": false,
+    "liveDbRecords": 64
+  },
+  "liveDbRecordsByTable": {
+    "customers": 23,
+    "products": 16,
+    "reviews": 7,
+    "orders": 18
+  },
+  "code": {
+    "changedFiles": [
+      "src/repo.mjs"
+    ],
+    "srcFiles": [
+      "db.mjs",
+      "repo.mjs"
+    ],
+    "locAdded": 520
+  },
+  "frozenSha": "fcc4e98baf37628abb74073b02a3e70b5620dfb4"
+}

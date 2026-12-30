@@ -6,6 +6,12 @@ AST-Bench measures which database — **MongoDB** or **Postgres** — is more *A
 
 ---
 
+## Newest: DB-Layer Bench (Opus 5.5, 2026-12-30)
+
+Pre-registered, paired benchmark: Claude Code on **Opus 5.5** builds the full database layer of two typical apps (storefront, taskboard) on MongoDB vs PostgreSQL, 10 runs per cell, all 40 passing. **Result: no significant difference in total tokens** (storefront +0.8%, p=0.97; taskboard −6.2%, p=0.22). Exploratory: MongoDB used 12–14% fewer *output* tokens and ~11% lower cost. Protocol: [`dblayer-bench/PROTOCOL.md`](dblayer-bench/PROTOCOL.md) · Results: [`dblayer-bench/RESULTS.md`](dblayer-bench/RESULTS.md).
+
+---
+
 ## Status (2026-06-24): v3 is the current rigorous direction; v2 is a superseded pilot
 
 A v2 pilot (60 runs) produced a directional, within-agent finding that MongoDB took less agent work. An adversarial code review — checked against the actual harness, not the prose — found **three real defects in v2**. We are rebuilding the benchmark as **v3** to fix all three, and the full v3 batch is **running right now**.

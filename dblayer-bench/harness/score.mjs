@@ -5,7 +5,21 @@ import fs from "node:fs";
 import path from "node:path";
 import { RUNS_ROOT, APPS, LANES, PROTOCOL_VERSION } from "./config.mjs";
 
-const METRICS = ["totalTokens", "outputTokens", "contextTokens", "costUsd", "apiCalls", "wallMs", "locAdded"];
+const METRICS = ["totalTokens", "outputTokens", "contextTokens", "costUsd", "apiCalls", "wallMs", "locAdded", "deniedToolCalls"];
+
+// Tool calls the allow-list refused (same policy for both lanes); reported so the effect stays visible.
+function countDenied(file) {
+  if (!fs.existsSync(file)) return null;
+  let n = 0;
+  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+    if (!line.includes('"tool_result"')) continue;
+    const e = JSON.parse(line);
+    for (const c of e.message?.content ?? []) {
+      if (c.type === "tool_result" && /denied because Claude Code is running in don't ask mode/.test(JSON.stringify(c.content))) n++;
+    }
+  }
+  return n;
+}
 export const PRIMARY = "totalTokens";
 
 export function quantile(sorted, q) {
@@ -94,6 +108,7 @@ function loadRuns(tag) {
           totalTokens: m.usage?.totalTokens, outputTokens: m.usage?.outputTokens, contextTokens: m.usage?.contextTokens,
           costUsd: m.usage?.costUsd, apiCalls: m.usage?.apiCalls, wallMs: m.agent.wallMs, locAdded: m.code.locAdded,
           testsPass: m.tests.pass, testsTotal: m.tests.tests,
+          deniedToolCalls: countDenied(path.join(dir, r, "transcript.jsonl")),
         });
       }
     }

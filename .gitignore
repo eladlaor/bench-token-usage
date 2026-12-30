@@ -29,3 +29,6 @@ benchmark/.prove-brownfield/
 benchmark/runs-complex/**/workspace/
 benchmark/runs-enterprise/**/workspace/
 benchmark/runs-enterprise-full/**/workspace/
+# DB-Layer Bench: per-run agent workspaces and dependency cache are regenerable.
+dblayer-bench/runs/**/workspace/
+dblayer-bench/.npm-deps/
